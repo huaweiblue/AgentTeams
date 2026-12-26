@@ -92,6 +92,10 @@ spec:
               value: {{ .Values.controller.resourceAutoPrefix | default true | quote }}
             - name: AGENTTEAMS_WORKER_BACKEND
               value: {{ .Values.controller.workerBackend | quote }}
+            - name: AGENTTEAMS_MCP_AUTHZ_TARGETS
+              value: {{ include "agentteams.controller.mcpAuthzTargets" . | quote }}
+            - name: AGENTTEAMS_MCP_AUTHZ_INTERVAL_SECONDS
+              value: {{ .Values.controller.mcpAuthz.intervalSeconds | default 60 | quote }}
             - name: AGENTTEAMS_K8S_NAMESPACE
               valueFrom:
                 fieldRef:

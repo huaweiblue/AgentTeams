@@ -262,6 +262,10 @@ func (h *ResourceHandler) CreateWorker(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := validateMCPServersAuthz(worker.Spec.McpServers); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	h.stampControllerLabel(&worker.ObjectMeta)
 
 	if err := h.client.Create(r.Context(), worker); err != nil {
@@ -784,6 +788,10 @@ func (h *ResourceHandler) UpdateWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := validateMCPApprovals(worker.Spec.McpServers); err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := validateMCPServersAuthz(worker.Spec.McpServers); err != nil {
 			httputil.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -1873,6 +1881,10 @@ func (h *ResourceHandler) CreateManager(w http.ResponseWriter, r *http.Request) 
 		httputil.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := validateMCPServersAuthz(mgr.Spec.McpServers); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	h.stampControllerLabel(&mgr.ObjectMeta)
 
 	if err := h.client.Create(r.Context(), mgr); err != nil {
@@ -2007,6 +2019,10 @@ func (h *ResourceHandler) UpdateManager(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if err := validateMCPApprovals(mgr.Spec.McpServers); err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := validateMCPServersAuthz(mgr.Spec.McpServers); err != nil {
 			httputil.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -2593,6 +2609,46 @@ func validateMCPApprovals(servers []v1beta1.MCPServer) error {
 		}
 		if p.Tools != "*" || (p.Mode != "ask" && p.Mode != "allow") {
 			return fmt.Errorf("MCP %s approvals require tools '*' and mode ask or allow", server.Name)
+		}
+	}
+	return nil
+}
+
+// mcpToolPattern matches one MCP authz pattern: a tool name made of letters,
+// digits, '_', '.', ':' or '-', with an optional trailing "*" wildcard, or the
+// bare "*". It mirrors the authz pattern in the packaged CRD schemas.
+var mcpToolPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]+\*?$|^\*$`)
+
+// validateMCPAuthorization rejects malformed authz on one MCP server entry:
+// every pattern must be a tool name with at most a trailing "*", and a list
+// must not repeat a pattern.
+func validateMCPAuthorization(authz *v1beta1.MCPAuthorization) error {
+	if authz == nil {
+		return nil
+	}
+	for _, list := range []struct {
+		field    string
+		patterns []string
+	}{{"allow", authz.Allow}, {"deny", authz.Deny}} {
+		seen := make(map[string]struct{}, len(list.patterns))
+		for _, pattern := range list.patterns {
+			if !mcpToolPattern.MatchString(pattern) {
+				return fmt.Errorf("authz %s pattern %q must be a tool name with an optional trailing '*'", list.field, pattern)
+			}
+			if _, dup := seen[pattern]; dup {
+				return fmt.Errorf("authz %s repeats pattern %q", list.field, pattern)
+			}
+			seen[pattern] = struct{}{}
+		}
+	}
+	return nil
+}
+
+// validateMCPServersAuthz applies validateMCPAuthorization to every entry.
+func validateMCPServersAuthz(servers []v1beta1.MCPServer) error {
+	for _, server := range servers {
+		if err := validateMCPAuthorization(server.Authz); err != nil {
+			return fmt.Errorf("MCP %s %w", server.Name, err)
 		}
 	}
 	return nil

@@ -64,6 +64,24 @@ spec:
                           mode:
                             type: string
                             enum: [ask, allow]
+                      authz:
+                        type: object
+                        description: Tool-level authorization on this MCP server. Patterns are tool names with an optional trailing "*" wildcard; deny wins over allow.
+                        properties:
+                          allow:
+                            type: array
+                            description: Tool name patterns the agent may call; omitted or empty means every tool ("*").
+                            items:
+                              type: string
+                              minLength: 1
+                              pattern: '^[A-Za-z0-9_.:-]+\*?$|^\*$'
+                          deny:
+                            type: array
+                            description: Tool name patterns the agent may never call; deny wins over allow.
+                            items:
+                              type: string
+                              minLength: 1
+                              pattern: '^[A-Za-z0-9_.:-]+\*?$|^\*$'
                       name:
                         type: string
                         description: Key in mcporter-servers.json; used by tool calls as <name>.<tool>.

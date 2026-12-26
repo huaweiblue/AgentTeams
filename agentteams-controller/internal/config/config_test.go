@@ -570,3 +570,21 @@ func TestFreshRuntimeDefaultsKeepManagerAndWorkerIndependent(t *testing.T) {
 		t.Fatalf("explicit saved choices were changed: manager=%q worker=%q", cfg.ManagerRuntime, cfg.DefaultWorkerRuntime)
 	}
 }
+
+func TestLoadConfigMCPAuthzSettings(t *testing.T) {
+	t.Setenv("AGENTTEAMS_MCP_AUTHZ_TARGETS", "")
+	t.Setenv("AGENTTEAMS_MCP_AUTHZ_INTERVAL_SECONDS", "")
+	cfg := LoadConfig()
+	if cfg.MCPAuthzTargets != "" || cfg.MCPAuthzIntervalSeconds != 60 {
+		t.Fatalf("defaults: targets=%q interval=%d", cfg.MCPAuthzTargets, cfg.MCPAuthzIntervalSeconds)
+	}
+	t.Setenv("AGENTTEAMS_MCP_AUTHZ_TARGETS", "mcp-ops-ro=ops-mcp,ssh-broker=ops")
+	t.Setenv("AGENTTEAMS_MCP_AUTHZ_INTERVAL_SECONDS", "120")
+	if cfg = LoadConfig(); cfg.MCPAuthzTargets != "mcp-ops-ro=ops-mcp,ssh-broker=ops" || cfg.MCPAuthzIntervalSeconds != 120 {
+		t.Fatalf("configured: targets=%q interval=%d", cfg.MCPAuthzTargets, cfg.MCPAuthzIntervalSeconds)
+	}
+	t.Setenv("AGENTTEAMS_MCP_AUTHZ_INTERVAL_SECONDS", "1")
+	if cfg = LoadConfig(); cfg.MCPAuthzIntervalSeconds != 5 {
+		t.Fatalf("interval below the minimum = %d, want 5", cfg.MCPAuthzIntervalSeconds)
+	}
+}

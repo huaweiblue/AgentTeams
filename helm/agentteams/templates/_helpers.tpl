@@ -141,6 +141,26 @@ app.kubernetes.io/component: {{ .component }}
 {{- printf "http://%s.%s.svc.cluster.local:%d" (include "agentteams.controller.fullname" .) (include "agentteams.namespace" .) (.Values.controller.service.port | int) }}
 {{- end }}
 
+{{/*
+Comma-joined "service=namespace" pairs for AGENTTEAMS_MCP_AUTHZ_TARGETS.
+Each pair names an MCP service and the namespace that receives its policy Secret.
+*/}}
+{{- define "agentteams.controller.mcpAuthzTargets" -}}
+{{- $mcpAuthz := .Values.controller.mcpAuthz | default dict -}}
+{{- range $i, $target := $mcpAuthz.targets | default (list) -}}
+{{- if $i -}},{{- end -}}
+{{- $service := required "controller.mcpAuthz.targets[].service is required" $target.service -}}
+{{- $namespace := required "controller.mcpAuthz.targets[].namespace is required" $target.namespace -}}
+{{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9_.-]*$" $service) -}}
+{{- fail (printf "controller.mcpAuthz.targets: invalid service %q" $service) -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $namespace) -}}
+{{- fail (printf "controller.mcpAuthz.targets: invalid namespace %q" $namespace) -}}
+{{- end -}}
+{{- printf "%s=%s" $service $namespace -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "agentteams.higress.consoleURL" -}}
 {{- printf "http://higress-console.%s.svc.cluster.local:8080" (include "agentteams.namespace" .) }}
 {{- end }}

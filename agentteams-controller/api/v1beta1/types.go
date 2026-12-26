@@ -117,17 +117,28 @@ type CredentialBinding struct {
 // perform any gateway-side authorization for MCP servers — upstream access
 // control is the gateway operator's responsibility (or, for local Higress
 // deployments, handled out-of-band by Manager skills).
+//
+// Authz, when set, is aggregated by the controller into the per-service tool
+// policy that the MCP server enforces.
 type MCPServer struct {
-	Approvals *MCPApprovals `json:"approvals,omitempty"`
-	Name      string        `json:"name"`
-	URL       string        `json:"url"`
-	Transport string        `json:"transport,omitempty"`
+	Approvals *MCPApprovals     `json:"approvals,omitempty"`
+	Authz     *MCPAuthorization `json:"authz,omitempty"`
+	Name      string            `json:"name"`
+	URL       string            `json:"url"`
+	Transport string            `json:"transport,omitempty"`
 }
 
 // MCPApprovals controls native tool calls on this agent's MCP binding.
 type MCPApprovals struct {
 	Tools string `json:"tools"`
 	Mode  string `json:"mode"`
+}
+
+// MCPAuthorization restricts which tools an agent may call on this MCP server.
+// Patterns are tool names with an optional trailing "*" wildcard. Deny wins over Allow.
+type MCPAuthorization struct {
+	Allow []string `json:"allow,omitempty"`
+	Deny  []string `json:"deny,omitempty"`
 }
 
 // RemoteSkill identifies one skill from a remote source.

@@ -831,11 +831,13 @@ func (h *gatewayAssets) bindMCP(ctx context.Context, record *managedMCP, name st
 			}
 			servers := []v1beta1.MCPServer{}
 			var approvals *v1beta1.MCPApprovals
+			var authz *v1beta1.MCPAuthorization
 			for _, s := range worker.Spec.McpServers {
 				if s.Name != record.Name {
 					servers = append(servers, s)
 				} else {
 					approvals = s.Approvals
+					authz = s.Authz
 				}
 			}
 			if enable {
@@ -843,7 +845,7 @@ func (h *gatewayAssets) bindMCP(ctx context.Context, record *managedMCP, name st
 				if record.Transport == "sse" {
 					transport = "sse"
 				}
-				servers = append(servers, v1beta1.MCPServer{Name: record.Name, URL: record.URL, Transport: transport, Approvals: approvals})
+				servers = append(servers, v1beta1.MCPServer{Name: record.Name, URL: record.URL, Transport: transport, Approvals: approvals, Authz: authz})
 			}
 			worker.Spec.McpServers = servers
 			return h.resources.client.Update(ctx, &worker)
