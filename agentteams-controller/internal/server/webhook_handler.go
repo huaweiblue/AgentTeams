@@ -276,8 +276,13 @@ func (h *WebhookHandler) Create(w http.ResponseWriter, r *http.Request) {
 			ID: id, Name: req.Name, Prompt: strings.TrimSpace(req.Prompt), Enabled: enabled,
 			TokenHash: tokenHash, TokenHint: tokenHint, CreatedBy: webhookCreatedBy(r), CreatedAt: now, UpdatedAt: now,
 		}
+		// Patch only the webhook list instead of replacing the whole Team. A
+		// newer controller can own additional spec fields (for example
+		// environmentRefs) that this binary's Team type does not know about;
+		// a full Update would silently drop them.
+		before := team.DeepCopy()
 		team.Spec.Webhooks = append(team.Spec.Webhooks, webhook)
-		if err := h.deps.Client.Update(ctx, team); err != nil {
+		if err := h.deps.Client.Patch(ctx, team, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			if apierrors.IsConflict(err) {
 				continue
 			}
@@ -349,8 +354,9 @@ func (h *WebhookHandler) Update(w http.ResponseWriter, r *http.Request) {
 			webhook.Enabled = *req.Enabled
 		}
 		webhook.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		before := team.DeepCopy()
 		team.Spec.Webhooks[index] = webhook
-		if err := h.deps.Client.Update(ctx, team); err != nil {
+		if err := h.deps.Client.Patch(ctx, team, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			if apierrors.IsConflict(err) {
 				continue
 			}
@@ -380,8 +386,9 @@ func (h *WebhookHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "webhook not found")
 			return
 		}
+		before := team.DeepCopy()
 		team.Spec.Webhooks = append(team.Spec.Webhooks[:index], team.Spec.Webhooks[index+1:]...)
-		if err := h.deps.Client.Update(ctx, team); err != nil {
+		if err := h.deps.Client.Patch(ctx, team, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			if apierrors.IsConflict(err) {
 				continue
 			}
@@ -421,8 +428,9 @@ func (h *WebhookHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 		webhook := team.Spec.Webhooks[index]
 		webhook.TokenHash, webhook.TokenHint = tokenHash, tokenHint
 		webhook.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		before := team.DeepCopy()
 		team.Spec.Webhooks[index] = webhook
-		if err := h.deps.Client.Update(ctx, team); err != nil {
+		if err := h.deps.Client.Patch(ctx, team, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			if apierrors.IsConflict(err) {
 				continue
 			}
