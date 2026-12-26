@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	v1beta1 "github.com/agentscope-ai/AgentTeams/agentteams-controller/api/v1beta1"
 	authpkg "github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/auth"
@@ -131,6 +132,37 @@ func callPlan(h *ProjectHandler, caller *authpkg.CallerIdentity, input taskPlanR
 	return w
 }
 
+func TestTaskRoomNameUsesTaskTitle(t *testing.T) {
+	longTitle := strings.Repeat("长标题", 100)
+	for _, tc := range []struct {
+		name  string
+		main  map[string]any
+		want  string
+		exact bool
+	}{
+		{name: "title", main: map[string]any{"task_id": "task-abc", "title": "排查 Pod 日志"}, want: "TASK：排查 Pod 日志", exact: true},
+		{name: "trimmed title", main: map[string]any{"task_id": "task-abc", "title": "  交付基线  "}, want: "TASK：交付基线", exact: true},
+		{name: "missing title falls back to task id", main: map[string]any{"task_id": "task-abc"}, want: "TASK：task-abc", exact: true},
+		{name: "blank title falls back to task id", main: map[string]any{"task_id": "task-abc", "title": "   "}, want: "TASK：task-abc", exact: true},
+		{name: "long title is clipped on a rune boundary", main: map[string]any{"task_id": "task-abc", "title": longTitle}, want: "TASK：长标题", exact: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := taskRoomName(tc.main)
+			if tc.exact && got != tc.want {
+				t.Fatalf("taskRoomName = %q, want %q", got, tc.want)
+			}
+			if !tc.exact {
+				if !strings.HasPrefix(got, tc.want) || !strings.HasSuffix(got, "…") {
+					t.Fatalf("clipped room name = %q, want prefix %q and ellipsis", got, tc.want)
+				}
+			}
+			if len(got) > taskRoomNameMaxBytes || !utf8.ValidString(got) {
+				t.Fatalf("room name must stay within %d valid UTF-8 bytes: len=%d valid=%v", taskRoomNameMaxBytes, len(got), utf8.ValidString(got))
+			}
+		})
+	}
+}
+
 func TestTaskPlanWaitsOnlyForTheAssignedWorkerToJoin(t *testing.T) {
 	h, store, caller, mx := taskPlanFixture(t)
 	mx.joinBlocked = "worker-token"
@@ -197,7 +229,7 @@ func TestTaskPlanStoresWholeDAGAndDispatchesOnlyReadyNodes(t *testing.T) {
 		t.Fatalf("retry duplicated room or plan: %d %s rooms=%d", retry.Code, retry.Body.String(), mx.creates)
 	}
 	for _, room := range mx.rooms {
-		if room.Name != "TASK：main" {
+		if room.Name != "TASK：Original title" {
 			t.Fatalf("task room lost its visible task identity: %s", room.Name)
 		}
 	}
