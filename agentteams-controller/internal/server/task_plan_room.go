@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	v1beta1 "github.com/agentscope-ai/AgentTeams/agentteams-controller/api/v1beta1"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/matrix"
@@ -99,7 +100,7 @@ func (h *CoordinationHandler) ensureTaskPlanRoom(ctx context.Context, main map[s
 	}
 	sort.Strings(invite)
 	identity := sha256.Sum256([]byte(h.deps.Namespace + "\x00" + team.Name + "\x00" + coordinationString(main, "task_id")))
-	room, err := h.deps.MatrixClient.CreateRoom(ctx, matrix.CreateRoomRequest{Name: "TASK：" + coordinationString(main, "task_id"), Topic: "Task " + coordinationString(main, "task_id"), CreatorToken: token,
+	room, err := h.deps.MatrixClient.CreateRoom(ctx, matrix.CreateRoomRequest{Name: taskRoomName(main), Topic: "Task " + coordinationString(main, "task_id"), CreatorToken: token,
 		Invite: invite, PowerLevels: powers, RoomAliasName: "at-task-" + hex.EncodeToString(identity[:16]), InitialState: []matrix.StateEvent{{Type: "room.meta", Content: meta}}})
 	if err != nil || room == nil || !strings.HasPrefix(room.RoomID, "!") {
 		return "", fmt.Errorf("task room creation unavailable")
@@ -165,6 +166,41 @@ func (h *CoordinationHandler) ensureTaskPlanRoom(ctx context.Context, main map[s
 		return "", fmt.Errorf("task room Human membership pending")
 	}
 	return room.RoomID, nil
+}
+
+// taskRoomName derives the visible room name from the Task title and falls
+// back to the immutable task ID when no title is available. The TASK： prefix
+// keeps task rooms recognizable to existing room-name heuristics; the room
+// identity itself remains the deterministic alias in ensureTaskPlanRoom.
+func taskRoomName(main map[string]any) string {
+	name := "TASK：" + coordinationString(main, "task_id")
+	if title := strings.TrimSpace(coordinationString(main, "title")); title != "" {
+		name = "TASK：" + title
+	}
+	return clipTaskRoomName(name)
+}
+
+const taskRoomNameMaxBytes = 255
+
+// clipTaskRoomName keeps the room name within Matrix's 255-byte room-name
+// budget without splitting a UTF-8 sequence.
+func clipTaskRoomName(name string) string {
+	if len(name) <= taskRoomNameMaxBytes {
+		return name
+	}
+	const ellipsis = "…"
+	limit := taskRoomNameMaxBytes - len(ellipsis)
+	total, cut := 0, 0
+	for i := 0; i < len(name); {
+		_, size := utf8.DecodeRuneInString(name[i:])
+		if total+size > limit {
+			break
+		}
+		total += size
+		i += size
+		cut = i
+	}
+	return name[:cut] + ellipsis
 }
 
 // Recheck membership before assigning work. The Worker can be new to the
