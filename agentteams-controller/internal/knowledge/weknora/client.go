@@ -6,12 +6,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// MaxUploadBytes mirrors WeKnora's default per-file upload cap.
+const MaxUploadBytes = 50 << 20
 
 type Client struct {
 	baseURL string
@@ -161,6 +165,67 @@ func (c *Client) RotateMCPEndpointToken(ctx context.Context, tenantID int64, end
 		return "", fmt.Errorf("weknora rotated MCP endpoint token without returning a token")
 	}
 	return out.Token, nil
+}
+
+// CreateKnowledgeFromFile uploads one document into a knowledge base. WeKnora
+// parses the document asynchronously and returns the created knowledge record.
+func (c *Client) CreateKnowledgeFromFile(ctx context.Context, tenantID int64, knowledgeBaseID, filename string, content io.Reader) (*UploadedKnowledge, error) {
+	if strings.TrimSpace(knowledgeBaseID) == "" {
+		return nil, fmt.Errorf("knowledge base id is required")
+	}
+	if strings.TrimSpace(filename) == "" {
+		return nil, fmt.Errorf("filename is required")
+	}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", filename)
+	if err != nil {
+		return nil, fmt.Errorf("build multipart upload: %w", err)
+	}
+	n, err := io.Copy(part, io.LimitReader(content, MaxUploadBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read upload content: %w", err)
+	}
+	if n > MaxUploadBytes {
+		return nil, fmt.Errorf("document exceeds the %d MiB upload limit", MaxUploadBytes>>20)
+	}
+	if err := writer.WriteField("fileName", filename); err != nil {
+		return nil, fmt.Errorf("build multipart upload: %w", err)
+	}
+	if err := writer.Close(); err != nil {
+		return nil, fmt.Errorf("build multipart upload: %w", err)
+	}
+	path := "/api/v1/knowledge-bases/" + url.PathEscape(knowledgeBaseID) + "/knowledge/file"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, &body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-API-Key", c.apiKey)
+	req.Header.Set("X-Tenant-ID", strconv.FormatInt(tenantID, 10))
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("weknora POST %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read weknora response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &APIError{Method: http.MethodPost, Path: path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(raw))}
+	}
+	var envelope struct {
+		Success bool              `json:"success"`
+		Data    UploadedKnowledge `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return nil, fmt.Errorf("decode weknora upload response: %w", err)
+	}
+	if !envelope.Success || envelope.Data.ID == "" {
+		return nil, fmt.Errorf("weknora upload response has no knowledge id")
+	}
+	return &envelope.Data, nil
 }
 
 func (c *Client) do(ctx context.Context, method, path string, tenantID int64, in, out any) error {

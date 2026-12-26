@@ -866,6 +866,7 @@ func (a *App) initHTTPServer(_ context.Context) error {
 		MatrixClient:          a.matrix,
 		PromptOriginPublicKey: a.cfg.PromptOriginPublicKey,
 		Provisioner:           a.provisioner,
+		KnowledgeBases:        a.knowledgeClient(),
 
 		AdminPasswordRotation: a.adminPasswordRotation(),
 
@@ -1027,11 +1028,18 @@ const adminCLITokenPath = "/var/run/agentteams/cli-token"
 // controller is still fully functional, only the in-container CLI sugar is
 // degraded (operator can still hit the HTTP API directly with their own
 // SA token, or re-run after a controller restart).
-func (a *App) knowledgeProvisioner() knowledge.Provisioner {
+func (a *App) knowledgeClient() *knowledge.Client {
 	if strings.TrimSpace(a.cfg.KnowledgeProvisionerURL) == "" {
 		return nil
 	}
 	return knowledge.NewClient(a.cfg.KnowledgeProvisionerURL, a.cfg.KnowledgeProvisionerToken)
+}
+
+func (a *App) knowledgeProvisioner() knowledge.Provisioner {
+	if client := a.knowledgeClient(); client != nil {
+		return client
+	}
+	return nil
 }
 
 func bootstrapAdminCLIToken(ctx context.Context, prov *service.Provisioner) error {

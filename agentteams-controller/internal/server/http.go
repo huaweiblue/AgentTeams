@@ -17,6 +17,7 @@ import (
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/credentials"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/gateway"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/httputil"
+	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/knowledge"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/matrix"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/oss"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/proxy"
@@ -56,6 +57,9 @@ type ServerDeps struct {
 	MatrixClient          matrix.Client     // for project intervention notifications (SendMessageAsAdmin); nil to skip
 	PromptOriginPublicKey string
 	Provisioner           *service.Provisioner // for Matrix token refresh
+	// KnowledgeBases manages WeKnora knowledge bases for the dashboard's
+	// team knowledge-base endpoints. Nil disables those endpoints.
+	KnowledgeBases knowledge.KnowledgeBaseManager
 
 	// WebhookBaseURL builds the public webhook URL returned once at
 	// create/rotate time. Empty falls back to the inbound request origin.
@@ -211,7 +215,7 @@ func NewHTTPServer(addr string, deps ServerDeps) *HTTPServer {
 	// One shared audit client: resource mutations (human updates, capability
 	// changes) and approval OFF transitions append to the same durable trail.
 	auditClient := audit.NewClient(deps.OSS)
-	rh := NewResourceHandler(deps.Client, deps.Namespace, deps.Backend, deps.ControllerName, auditClient).WithOSS(deps.OSS).WithAPIReader(deps.APIReader)
+	rh := NewResourceHandler(deps.Client, deps.Namespace, deps.Backend, deps.ControllerName, auditClient).WithOSS(deps.OSS).WithAPIReader(deps.APIReader).WithKnowledgeBases(deps.KnowledgeBases)
 	rh.workerEnvBuilder = deps.WorkerEnvBuilder
 	rh.defaultWorkerRuntime = deps.DefaultWorkerRuntime
 	rh.defaultManagerRuntime = deps.DefaultManagerRuntime
@@ -300,6 +304,11 @@ func NewHTTPServer(addr string, deps ServerDeps) *HTTPServer {
 	mux.Handle("GET /api/v1/teams/{name}", mw.RequireAuthz(authpkg.ActionGet, "team", nameFn)(http.HandlerFunc(rh.GetTeam)))
 	mux.Handle("PUT /api/v1/teams/{name}", mw.RequireAuthz(authpkg.ActionUpdate, "team", nameFn)(http.HandlerFunc(rh.UpdateTeam)))
 	mux.Handle("DELETE /api/v1/teams/{name}", mw.RequireAuthz(authpkg.ActionDelete, "team", nameFn)(http.HandlerFunc(rh.DeleteTeam)))
+	// Team knowledge bases are sourced from the team's WeKnora tenant. Reads
+	// follow the team read scope; content creation is an operator (L1) action.
+	mux.Handle("GET /api/v1/teams/{name}/knowledge-bases", mw.RequireAuthz(authpkg.ActionGet, "team", nameFn)(http.HandlerFunc(rh.ListTeamKnowledgeBases)))
+	mux.Handle("POST /api/v1/teams/{name}/knowledge-bases", mw.RequireAuthz(authpkg.ActionUpdate, "team", nameFn)(http.HandlerFunc(rh.CreateTeamKnowledgeBase)))
+	mux.Handle("POST /api/v1/teams/{name}/knowledge-bases/{kb}/documents", mw.RequireAuthz(authpkg.ActionUpdate, "team", nameFn)(http.HandlerFunc(rh.UploadTeamKnowledgeDocument)))
 	// --- Team module aggregation (read-only; module-update UI) ---
 	mux.Handle("GET /api/v1/teams/{name}/modules", mw.RequireAuthz(authpkg.ActionGet, "team", nameFn)(http.HandlerFunc(rh.GetTeamModules(deps.KubeMode, deps.ContainerPrefix))))
 	mux.Handle("POST /api/v1/teams/{name}/modules/{module}/install", mw.RequireAuthz(authpkg.ActionUpdate, "team", nameFn)(http.HandlerFunc(rh.InstallTeamModule(deps.KubeMode, deps.ContainerPrefix, deps.ResourcePrefix))))

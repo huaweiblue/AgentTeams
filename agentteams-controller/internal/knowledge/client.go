@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -19,7 +21,10 @@ type Client struct {
 	http    *http.Client
 }
 
-var _ Provisioner = (*Client)(nil)
+var (
+	_ Provisioner          = (*Client)(nil)
+	_ KnowledgeBaseManager = (*Client)(nil)
+)
 
 func NewClient(baseURL, token string) *Client {
 	return &Client{
@@ -27,6 +32,75 @@ func NewClient(baseURL, token string) *Client {
 		token:   strings.TrimSpace(token),
 		http:    &http.Client{Timeout: 2 * time.Minute},
 	}
+}
+
+func (c *Client) ListKnowledgeBases(ctx context.Context, team string) ([]KnowledgeBaseSummary, error) {
+	var out []KnowledgeBaseSummary
+	path := "/v1/teams/" + url.PathEscape(team) + "/knowledge-bases"
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *Client) CreateKnowledgeBase(ctx context.Context, team string, req CreateKnowledgeBaseRequest) (*KnowledgeBaseSummary, error) {
+	var out KnowledgeBaseSummary
+	path := "/v1/teams/" + url.PathEscape(team) + "/knowledge-bases"
+	if err := c.do(ctx, http.MethodPost, path, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) UploadKnowledgeDocument(ctx context.Context, team, knowledgeBaseID, filename string, content io.Reader) (*UploadKnowledgeDocumentResponse, error) {
+	if content == nil {
+		return nil, errors.New("file content is required")
+	}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", filename)
+	if err != nil {
+		return nil, fmt.Errorf("build knowledge upload: %w", err)
+	}
+	n, err := io.Copy(part, io.LimitReader(content, MaxDocumentBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read knowledge upload: %w", err)
+	}
+	if n > MaxDocumentBytes {
+		return nil, fmt.Errorf("document exceeds the %d MiB upload limit", MaxDocumentBytes>>20)
+	}
+	_ = writer.WriteField("fileName", filename)
+	if err := writer.Close(); err != nil {
+		return nil, fmt.Errorf("build knowledge upload: %w", err)
+	}
+	path := "/v1/teams/" + url.PathEscape(team) + "/knowledge-bases/" + url.PathEscape(knowledgeBaseID) + "/documents"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, &body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge provisioner request %s %s: %w", http.MethodPost, path, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read knowledge provisioner response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &HTTPError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(raw))}
+	}
+	var envelope struct {
+		Data UploadKnowledgeDocumentResponse `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return nil, fmt.Errorf("decode knowledge provisioner response: %w", err)
+	}
+	return &envelope.Data, nil
 }
 
 // HTTPError reports a non-2xx response from the provisioner.

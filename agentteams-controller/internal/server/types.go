@@ -5,6 +5,7 @@ import (
 
 	v1beta1 "github.com/agentscope-ai/AgentTeams/agentteams-controller/api/v1beta1"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/gateway"
+	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/knowledge"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/modelhealth"
 )
 
@@ -573,6 +574,18 @@ type TeamMemberView struct {
 type TeamListResponse struct {
 	Teams []TeamResponse `json:"teams"`
 	Total int            `json:"total"`
+}
+
+// --- Team knowledge (WeKnora) API types ---
+
+type CreateTeamKnowledgeBaseRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+type TeamKnowledgeBasesResponse struct {
+	KnowledgeBases []knowledge.KnowledgeBaseSummary `json:"knowledgeBases"`
+	Total          int                              `json:"total"`
 }
 
 // teamListProjection is the GET /api/v1/teams envelope for a ?fields=

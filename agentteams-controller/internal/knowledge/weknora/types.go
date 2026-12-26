@@ -38,8 +38,18 @@ type Model struct {
 type KnowledgeBase struct {
 	ID               string `json:"id"`
 	Name             string `json:"name"`
+	Description      string `json:"description,omitempty"`
 	EmbeddingModelID string `json:"embedding_model_id"`
 	SummaryModelID   string `json:"summary_model_id"`
+}
+
+// UploadedKnowledge is the subset of a WeKnora knowledge record returned by
+// the file-upload endpoint. Ingestion/parsing continues asynchronously.
+type UploadedKnowledge struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	ParseStatus string `json:"parse_status"`
+	Status      string `json:"status"`
 }
 
 type DefaultSettings struct {

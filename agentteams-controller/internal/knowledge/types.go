@@ -4,13 +4,27 @@
 // controller only asks it to ensure resources by stable names.
 package knowledge
 
-import "context"
+import (
+	"context"
+	"io"
+)
 
 const (
 	// MCPServerName is the stable name of the WeKnora MCP server projected
 	// into a Worker's runtime configuration.
 	MCPServerName = "weknora"
+	// MaxDocumentBytes is the largest document the dashboard may upload into
+	// a team knowledge base. WeKnora's own default upload cap is 50 MiB.
+	MaxDocumentBytes = 50 << 20
 )
+
+// ValidationError marks a caller error (bad name, unknown knowledge base...).
+// The provisioner and controller map it to HTTP 400 instead of 500.
+type ValidationError struct {
+	Message string
+}
+
+func (e *ValidationError) Error() string { return e.Message }
 
 type EnsureTeamRequest struct {
 	Team string `json:"team"`
@@ -65,4 +79,34 @@ type Provisioner interface {
 	EnsureTeam(ctx context.Context, team string) (*EnsureTeamResponse, error)
 	EnsureAgent(ctx context.Context, req EnsureAgentRequest) (*EnsureAgentResponse, error)
 	RevokeAgent(ctx context.Context, team, worker, endpointID string) error
+}
+
+// KnowledgeBaseSummary is the dashboard-facing view of one knowledge base in
+// a team's WeKnora tenant.
+type KnowledgeBaseSummary struct {
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Description         string `json:"description,omitempty"`
+	IsTeamKnowledgeBase bool   `json:"isTeamKnowledgeBase,omitempty"`
+}
+
+type CreateKnowledgeBaseRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+type UploadKnowledgeDocumentResponse struct {
+	KnowledgeID string `json:"knowledgeId"`
+	Title       string `json:"title,omitempty"`
+	FileName    string `json:"fileName,omitempty"`
+	ParseStatus string `json:"parseStatus,omitempty"`
+}
+
+// KnowledgeBaseManager is implemented by the provisioner HTTP client and the
+// provisioner service. It manages content under a team's tenant without
+// granting an Agent any additional MCP scope.
+type KnowledgeBaseManager interface {
+	ListKnowledgeBases(ctx context.Context, team string) ([]KnowledgeBaseSummary, error)
+	CreateKnowledgeBase(ctx context.Context, team string, req CreateKnowledgeBaseRequest) (*KnowledgeBaseSummary, error)
+	UploadKnowledgeDocument(ctx context.Context, team, knowledgeBaseID, filename string, content io.Reader) (*UploadKnowledgeDocumentResponse, error)
 }

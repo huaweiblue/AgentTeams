@@ -22,6 +22,7 @@ import (
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/backend"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/gateway"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/httputil"
+	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/knowledge"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/oss"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/secureenv"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/service"
@@ -75,6 +76,10 @@ type ResourceHandler struct {
 	// audit records sensitive-surface events (#1220 §8); nil disables the
 	// durable layer (tests).
 	audit *audit.Client
+
+	// knowledgeBases manages knowledge bases in each team's WeKnora tenant.
+	// Nil disables the dashboard knowledge-base endpoints.
+	knowledgeBases knowledge.KnowledgeBaseManager
 }
 
 // NewResourceHandler creates a handler. backend may be nil, in which case
@@ -105,6 +110,13 @@ func (h *ResourceHandler) WithOSS(store oss.StorageClient) *ResourceHandler {
 // for chaining; nil keeps the cached client.
 func (h *ResourceHandler) WithAPIReader(reader client.Reader) *ResourceHandler {
 	h.apiReader = reader
+	return h
+}
+
+// WithKnowledgeBases attaches the WeKnora knowledge-base manager used by the
+// team knowledge-base list/create/upload endpoints. Nil keeps them disabled.
+func (h *ResourceHandler) WithKnowledgeBases(manager knowledge.KnowledgeBaseManager) *ResourceHandler {
+	h.knowledgeBases = manager
 	return h
 }
 

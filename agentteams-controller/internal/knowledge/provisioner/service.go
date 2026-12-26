@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/knowledge"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/knowledge/weknora"
@@ -188,6 +190,158 @@ func (s *Service) ensureTeamLocked(ctx context.Context, team string) (*knowledge
 	out.KnowledgeBaseID = kb.ID
 	out.KnowledgeBaseName = kbName
 	return out, nil
+}
+
+func invalidf(format string, args ...any) error {
+	return &knowledge.ValidationError{Message: fmt.Sprintf(format, args...)}
+}
+
+// ListKnowledgeBases returns the knowledge bases in a team's WeKnora tenant,
+// putting the automatically provisioned team knowledge base first.
+func (s *Service) ListKnowledgeBases(ctx context.Context, team string) ([]knowledge.KnowledgeBaseSummary, error) {
+	team = strings.TrimSpace(team)
+	if team == "" {
+		return nil, invalidf("team is required")
+	}
+	lock := s.lockFor(team)
+	lock.Lock()
+	defer lock.Unlock()
+	teamResp, err := s.ensureTeamLocked(ctx, team)
+	if err != nil {
+		return nil, err
+	}
+	kbs, err := s.wk.ListKnowledgeBases(ctx, teamResp.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list knowledge bases for tenant %d: %w", teamResp.TenantID, err)
+	}
+	out := make([]knowledge.KnowledgeBaseSummary, 0, len(kbs))
+	for _, kb := range kbs {
+		out = append(out, knowledge.KnowledgeBaseSummary{
+			ID:                  kb.ID,
+			Name:                kb.Name,
+			Description:         kb.Description,
+			IsTeamKnowledgeBase: kb.ID == teamResp.KnowledgeBaseID,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].IsTeamKnowledgeBase != out[j].IsTeamKnowledgeBase {
+			return out[i].IsTeamKnowledgeBase
+		}
+		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+	})
+	return out, nil
+}
+
+// CreateKnowledgeBase adds an additional knowledge base to the team tenant.
+// Agent-level access is granted separately through Worker.spec.knowledgeBaseIds.
+func (s *Service) CreateKnowledgeBase(ctx context.Context, team string, req knowledge.CreateKnowledgeBaseRequest) (*knowledge.KnowledgeBaseSummary, error) {
+	team = strings.TrimSpace(team)
+	name := strings.TrimSpace(req.Name)
+	description := strings.TrimSpace(req.Description)
+	if team == "" {
+		return nil, invalidf("team is required")
+	}
+	if name == "" {
+		return nil, invalidf("name is required")
+	}
+	if utf8.RuneCountInString(name) > 200 {
+		return nil, invalidf("name must be at most 200 characters")
+	}
+	if utf8.RuneCountInString(description) > 2000 {
+		return nil, invalidf("description must be at most 2000 characters")
+	}
+	lock := s.lockFor(team)
+	lock.Lock()
+	defer lock.Unlock()
+	teamResp, err := s.ensureTeamLocked(ctx, team)
+	if err != nil {
+		return nil, err
+	}
+	kbs, err := s.wk.ListKnowledgeBases(ctx, teamResp.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list knowledge bases for tenant %d: %w", teamResp.TenantID, err)
+	}
+	for _, kb := range kbs {
+		if kb.Name == name {
+			return nil, invalidf("knowledge base %q already exists", name)
+		}
+	}
+	settings, err := s.wk.GetDefaultSettings(ctx, teamResp.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("get weknora default settings for tenant %d: %w", teamResp.TenantID, err)
+	}
+	if settings.EmbeddingModelID == "" || settings.ChatModelID == "" {
+		return nil, fmt.Errorf("team tenant %d has no default embedding/chat model configured", teamResp.TenantID)
+	}
+	created, err := s.wk.CreateKnowledgeBase(ctx, teamResp.TenantID, name, description, settings.EmbeddingModelID, settings.ChatModelID)
+	if err != nil {
+		return nil, fmt.Errorf("create knowledge base %q in tenant %d: %w", name, teamResp.TenantID, err)
+	}
+	return &knowledge.KnowledgeBaseSummary{
+		ID:                  created.ID,
+		Name:                created.Name,
+		Description:         description,
+		IsTeamKnowledgeBase: created.ID == teamResp.KnowledgeBaseID,
+	}, nil
+}
+
+// UploadKnowledgeDocument uploads one document into an existing knowledge base
+// of the team tenant. Access to the resulting content is still controlled by
+// which Worker endpoints include that knowledge base.
+func (s *Service) UploadKnowledgeDocument(ctx context.Context, team, knowledgeBaseID, filename string, content io.Reader) (*knowledge.UploadKnowledgeDocumentResponse, error) {
+	team = strings.TrimSpace(team)
+	knowledgeBaseID = strings.TrimSpace(knowledgeBaseID)
+	filename = strings.TrimSpace(filename)
+	if team == "" {
+		return nil, invalidf("team is required")
+	}
+	if knowledgeBaseID == "" {
+		return nil, invalidf("knowledge base id is required")
+	}
+	if filename == "" {
+		return nil, invalidf("filename is required")
+	}
+	if utf8.RuneCountInString(filename) > 255 {
+		return nil, invalidf("filename must be at most 255 characters")
+	}
+	if content == nil {
+		return nil, invalidf("file content is required")
+	}
+	lock := s.lockFor(team)
+	lock.Lock()
+	defer lock.Unlock()
+	teamResp, err := s.ensureTeamLocked(ctx, team)
+	if err != nil {
+		return nil, err
+	}
+	kbs, err := s.wk.ListKnowledgeBases(ctx, teamResp.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list knowledge bases for tenant %d: %w", teamResp.TenantID, err)
+	}
+	found := false
+	for _, kb := range kbs {
+		if kb.ID == knowledgeBaseID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, invalidf("knowledge base %q is not in team tenant %d", knowledgeBaseID, teamResp.TenantID)
+	}
+	uploaded, err := s.wk.CreateKnowledgeFromFile(ctx, teamResp.TenantID, knowledgeBaseID, filename, content)
+	if err != nil {
+		return nil, fmt.Errorf("upload document to knowledge base %q: %w", knowledgeBaseID, err)
+	}
+	parseStatus := uploaded.ParseStatus
+	if parseStatus == "" {
+		parseStatus = uploaded.Status
+	}
+	return &knowledge.UploadKnowledgeDocumentResponse{
+		KnowledgeID: uploaded.ID,
+		Title:       uploaded.Title,
+		FileName:    filename,
+		ParseStatus: parseStatus,
+	}, nil
 }
 
 func (s *Service) ensureModels(ctx context.Context, tenantID int64) (map[string]string, bool, error) {
