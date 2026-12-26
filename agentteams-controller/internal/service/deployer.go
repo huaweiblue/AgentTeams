@@ -651,10 +651,10 @@ func mergeMcporterConfigPreservingExternal(existingJSON, desiredJSON []byte) ([]
 		if _, managed := desired.MCPServers[name]; managed {
 			continue
 		}
-		// The WeKnora server is projected from controller-owned knowledge
-		// state, not from the user's Worker spec. Drop a stale entry when the
+		// The WeKnora servers are projected from controller-owned knowledge
+		// state, not from the user's Worker spec. Drop stale entries when the
 		// agent leaves its team or its knowledge binding disappears.
-		if name == knowledge.MCPServerName {
+		if name == knowledge.MCPServerName || name == knowledge.MCPServerWriterName {
 			continue
 		}
 		if mcporterServerBelongsToGateway(server, currentGatewayOrigins) {

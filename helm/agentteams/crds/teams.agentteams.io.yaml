@@ -247,6 +247,10 @@ spec:
                   type: integer
                 totalWorkers:
                   type: integer
+                lastKnowledgeCurationAt:
+                  type: string
+                  format: date-time
+                  description: "RFC3339 UTC time the controller last sent a scheduled team-knowledge curation prompt."
                 knowledge:
                   description: "Controller-owned WeKnora binding for this Team."
                   type: object
@@ -274,6 +278,16 @@ spec:
                       format: int64
                     tenantName:
                       type: string
+                    writerEndpointId:
+                      type: string
+                    writerEndpointName:
+                      type: string
+                    writerMcpUrl:
+                      type: string
+                    writerMessage:
+                      type: string
+                    writerReady:
+                      type: boolean
                 message:
                   type: string
                 members:

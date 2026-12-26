@@ -58,11 +58,27 @@ type TeamReconciler struct {
 
 	GatewayClient gateway.Client // gateway client for modelProvider resolution
 
+	// KnowledgeCurationSender wakes a team leader for the periodic knowledge
+	// curation turn. It is optional so tests and deployments without a Matrix
+	// client can still reconcile; sending uses the team admin's room membership
+	// token rather than the global admin (which leaves team rooms).
+	KnowledgeCurationSender TeamKnowledgeCurationSender
+	// KnowledgeCurationInterval is the minimum time between scheduled curation
+	// prompts. Zero disables the schedule.
+	KnowledgeCurationInterval time.Duration
+
 	// SystemAdminUser is the global system admin username (from
 	// AGENTTEAMS_ADMIN_USER). Resolved to a full Matrix user ID and always
 	// included in every worker's allowlist so the operator admin retains
 	// visibility regardless of team membership.
 	SystemAdminUser string
+}
+
+// TeamKnowledgeCurationSender is the narrow Matrix surface needed to wake a
+// team leader. The concrete *matrix.TuwunelClient implements it; keeping the
+// interface narrow avoids widening matrix.Client and every test fake.
+type TeamKnowledgeCurationSender interface {
+	SendMessageWithMentions(ctx context.Context, roomID, token, body string, mentionUserIDs []string) error
 }
 
 type teamAdminActor struct {
@@ -579,6 +595,8 @@ func (r *TeamReconciler) reconcileTeam(ctx context.Context, t *v1beta1.Team, pat
 	}
 	leaderReady, readyWorkers := aggregateTeamStatus(t, members, leaderRef.Name, len(workerRefs))
 
+	r.maybeSendKnowledgeCuration(ctx, t, &leaderMember.worker, rooms.TeamRoomID, adminActor.Token, time.Now())
+
 	if err := r.Status().Patch(ctx, t, patchBase); err != nil {
 		logger.Error(err, "failed to patch team status (non-fatal)")
 	}
@@ -754,6 +772,14 @@ func (r *TeamReconciler) deployTeamRuntimeConfigs(
 				log.FromContext(ctx).Error(knowledgeErr, "resolve worker knowledge MCP failed (non-fatal)", "worker", member.runtimeName)
 			} else if server != nil {
 				spec = withKnowledgeMCPServer(spec, server)
+			}
+			if role == RoleTeamLeader {
+				writer, writerErr := knowledgeWriterMCPServerForWorker(ctx, r.Client, &member.worker)
+				if writerErr != nil {
+					log.FromContext(ctx).Error(writerErr, "resolve worker knowledge writer MCP failed (non-fatal)", "worker", member.runtimeName)
+				} else if writer != nil {
+					spec = withKnowledgeMCPServer(spec, writer)
+				}
 			}
 		}
 		req := service.MemberRuntimeConfigDeployRequest{
@@ -1070,6 +1096,98 @@ func applyChannelAllowPolicy(base, allowExtra, denyExtra []string, resolve func(
 		filtered = append(filtered, item)
 	}
 	return filtered
+}
+
+// knowledgeCurationDue reports whether a team's periodic knowledge-curation
+// prompt is due. An empty or unparseable timestamp is treated as never sent so
+// a newly deployed/updated controller kicks off an initial curation pass.
+func knowledgeCurationDue(lastSent string, interval time.Duration, now time.Time) bool {
+	if interval <= 0 {
+		return false
+	}
+	lastSent = strings.TrimSpace(lastSent)
+	if lastSent == "" {
+		return true
+	}
+	last, err := time.Parse(time.RFC3339, lastSent)
+	if err != nil {
+		return true
+	}
+	return !now.UTC().Before(last.UTC().Add(interval))
+}
+
+func knowledgeCurationPromptBody(leaderMatrixID, teamName, knowledgeBaseName, knowledgeBaseID string) string {
+	kbName := knowledgeBaseName
+	if kbName == "" {
+		kbName = "团队知识库"
+	}
+	title := fmt.Sprintf("%s 团队知识 Digest", teamName)
+	return fmt.Sprintf(
+		"[团队知识沉淀] %s 请在本次回复中直接完成一次团队知识库更新，不要仅创建任务。"+
+			"目标知识库《%s》，knowledge_base_id=%s。"+
+			"只使用已配置的 weknora-write MCP 服务（DSH 工具名形如 mcp__weknora-write__list_documents、mcp__weknora-write__add_document、mcp__weknora-write__update_document）；"+
+			"不要使用 ops-ro 或 weknora 的文档/wiki 工具，本团队库没有 wiki。"+
+			"步骤：1) 调用 list_documents(knowledge_base_id=%s)，查找标题含 Digest 或 团队知识 的已有文档；"+
+			"2) 已有则调用 update_document(knowledge_id=该文档ID, title, content) 更新同一篇，没有则调用 add_document(knowledge_base_id=%s, title=%q, content) 新建；"+
+			"3) 内容整理本团队近期已完成任务的可复用结论、关键任务/文档编号、仓库或服务路径、验证命令与待验证项，3-5 条即可。"+
+			"禁止写入密码、令牌、API Key、原始日志或无关闲聊；这是维护已有知识，不要为此创建 Task 或 Project，也不要为此遍历 agt 任务历史。"+
+			"若没有新增信息，不要改动文档，直接回复无需更新。",
+		leaderMatrixID, kbName, knowledgeBaseID, knowledgeBaseID, knowledgeBaseID, title,
+	)
+}
+
+// maybeSendKnowledgeCuration wakes the team leader when the periodic curation
+// interval has elapsed. It is deliberately non-fatal: a failed send is logged
+// and retried on a later reconcile, and the timestamp is only advanced after
+// Matrix accepts the message.
+func (r *TeamReconciler) maybeSendKnowledgeCuration(
+	ctx context.Context,
+	t *v1beta1.Team,
+	leader *v1beta1.Worker,
+	teamRoomID string,
+	adminToken string,
+	now time.Time,
+) {
+	if r.KnowledgeCurationSender == nil || r.KnowledgeCurationInterval <= 0 {
+		return
+	}
+	if t.Status.Knowledge == nil || !t.Status.Knowledge.Ready || !t.Status.LeaderReady {
+		return
+	}
+	if t.Status.Knowledge.KnowledgeBaseID == "" {
+		return
+	}
+	if leader == nil || leader.Status.Knowledge == nil || !leader.Status.Knowledge.WriterReady {
+		return
+	}
+	if teamRoomID == "" || adminToken == "" {
+		return
+	}
+	leaderMatrixID := leader.Status.MatrixUserID
+	if leaderMatrixID == "" && r.Provisioner != nil {
+		leaderMatrixID = r.Provisioner.MatrixUserID(leader.Spec.EffectiveWorkerName(leader.Name))
+	}
+	if leaderMatrixID == "" {
+		return
+	}
+	if !knowledgeCurationDue(t.Status.LastKnowledgeCurationAt, r.KnowledgeCurationInterval, now) {
+		return
+	}
+	body := knowledgeCurationPromptBody(
+		leaderMatrixID,
+		t.Name,
+		t.Status.Knowledge.KnowledgeBaseName,
+		t.Status.Knowledge.KnowledgeBaseID,
+	)
+	if err := r.KnowledgeCurationSender.SendMessageWithMentions(
+		ctx, teamRoomID, adminToken, body, []string{leaderMatrixID},
+	); err != nil {
+		log.FromContext(ctx).Error(err,
+			"team knowledge curation prompt failed (non-fatal)",
+			"team", t.Name, "leader", leader.Name)
+		return
+	}
+	t.Status.LastKnowledgeCurationAt = now.UTC().Format(time.RFC3339)
 }
 
 func aggregateTeamStatus(t *v1beta1.Team, members []teamWorkerMember, leaderName string, totalWorkers int) (bool, int) {

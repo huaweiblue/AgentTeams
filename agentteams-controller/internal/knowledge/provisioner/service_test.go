@@ -89,6 +89,47 @@ func TestEnsureAgentCreatesEndpointWithTeamAndExternalKnowledgeBases(t *testing.
 			t.Fatalf("default MCP tools must not include ask: %v", created.Tools)
 		}
 	}
+
+	// A writer endpoint is scoped to the team KB only and carries the write
+	// tools. External KB IDs in the request must not widen it.
+	writerResp, err := svc.EnsureAgent(context.Background(), knowledge.EnsureAgentRequest{
+		Team:             "team-a",
+		Worker:           "worker-a",
+		Writer:           true,
+		KnowledgeBaseIDs: []string{"kb-ext"},
+	})
+	if err != nil {
+		t.Fatalf("EnsureAgent(writer) error = %v", err)
+	}
+	if writerResp.EndpointID != "ep-1" {
+		t.Fatalf("writer endpoint = %+v", writerResp)
+	}
+	if created.Name != "agentteams-worker-a-writer" {
+		t.Fatalf("writer endpoint name = %q", created.Name)
+	}
+	if !reflect.DeepEqual(created.KnowledgeBaseIDs, []string{"kb-team"}) {
+		t.Fatalf("writer endpoint KBs = %v, want team KB only", created.KnowledgeBaseIDs)
+	}
+	for _, tool := range []string{"add_document", "update_document"} {
+		if !containsString(created.Tools, tool) {
+			t.Fatalf("writer tools %v missing %q", created.Tools, tool)
+		}
+	}
+	if containsString(created.Tools, "delete_document") {
+		t.Fatalf("writer tools %v must not include delete_document", created.Tools)
+	}
+	if containsString(created.Tools, "ask") {
+		t.Fatalf("writer tools %v must not include ask", created.Tools)
+	}
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestCreateKnowledgeBaseValidation(t *testing.T) {

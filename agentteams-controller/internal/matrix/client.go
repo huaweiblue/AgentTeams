@@ -1166,6 +1166,36 @@ func (c *TuwunelClient) SendMessage(ctx context.Context, roomID, token, body str
 	return nil
 }
 
+// SendMessageWithMentions sends a plain-text message to roomID using the
+// supplied user access token and attaches explicit Matrix mentions
+// (m.mentions.user_ids). Unlike SendNotification it does not assume the
+// homeserver-admin identity; callers use it where the sender must be an
+// actual room member (e.g. the team admin waking a team leader).
+func (c *TuwunelClient) SendMessageWithMentions(ctx context.Context, roomID, token, body string, mentionUserIDs []string) error {
+	if roomID == "" {
+		return fmt.Errorf("send message with mentions: empty roomID")
+	}
+	encodedRoom := encodeRoomID(roomID)
+	txnID := fmt.Sprintf("hc-%d", txnCounter.Add(1))
+	msg := map[string]interface{}{
+		"msgtype": "m.text",
+		"body":    body,
+	}
+	if len(mentionUserIDs) > 0 {
+		msg["m.mentions"] = map[string]interface{}{"user_ids": mentionUserIDs}
+	}
+	statusCode, respBody, err := c.doJSON(ctx, http.MethodPut,
+		fmt.Sprintf("/_matrix/client/v3/rooms/%s/send/m.room.message/%s", encodedRoom, txnID),
+		token, msg, nil)
+	if err != nil {
+		return fmt.Errorf("send message with mentions to %s: %w", roomID, err)
+	}
+	if statusCode != http.StatusOK && statusCode != http.StatusCreated {
+		return fmt.Errorf("send message with mentions to %s: HTTP %d: %s", roomID, statusCode, truncate(respBody, 500))
+	}
+	return nil
+}
+
 // ensureAdminRoomID resolves the Tuwunel admin room via the well-known
 // alias "#admins:<domain>" and caches the result for the lifetime of the
 // client. Controller restart re-resolves.

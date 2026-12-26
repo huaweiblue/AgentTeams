@@ -28,6 +28,11 @@ var defaultMCPTools = []string{
 	"wiki_index",
 }
 
+// defaultWriteTools are added to the team leader's separate curation endpoint.
+// delete_document is deliberately excluded: knowledge accumulated by a team
+// should not be destroyed by a periodic curation run.
+var defaultWriteTools = []string{"add_document", "update_document"}
+
 // Config controls the WeKnora resource naming and the model template used
 // when a team tenant is first initialized.
 type Config struct {
@@ -435,34 +440,45 @@ func (s *Service) EnsureAgent(ctx context.Context, req knowledge.EnsureAgentRequ
 	}
 	tenantID := teamResp.TenantID
 
+	endpointName := s.cfg.EndpointPrefix + worker
+	description := "AgentTeams worker " + worker + " knowledge access (team " + team + ")"
+	if req.Writer {
+		endpointName += knowledge.EndpointWriterSuffix
+		description = "AgentTeams team " + team + " knowledge curation by " + worker
+	}
 	kbIDs := []string{teamResp.KnowledgeBaseID}
-	kbs, err := s.wk.ListKnowledgeBases(ctx, tenantID)
-	if err != nil {
-		return nil, fmt.Errorf("list knowledge bases for tenant %d: %w", tenantID, err)
-	}
-	byID := make(map[string]weknora.KnowledgeBase, len(kbs))
-	for _, kb := range kbs {
-		byID[kb.ID] = kb
-	}
-	seen := map[string]bool{teamResp.KnowledgeBaseID: true}
-	for _, raw := range req.KnowledgeBaseIDs {
-		id := strings.TrimSpace(raw)
-		if id == "" {
-			continue
+	if !req.Writer {
+		kbs, err := s.wk.ListKnowledgeBases(ctx, tenantID)
+		if err != nil {
+			return nil, fmt.Errorf("list knowledge bases for tenant %d: %w", tenantID, err)
 		}
-		if seen[id] {
-			continue
+		byID := make(map[string]weknora.KnowledgeBase, len(kbs))
+		for _, kb := range kbs {
+			byID[kb.ID] = kb
 		}
-		if _, ok := byID[id]; !ok {
-			return nil, fmt.Errorf("knowledge base %q is not in team tenant %d", id, tenantID)
+		seen := map[string]bool{teamResp.KnowledgeBaseID: true}
+		for _, raw := range req.KnowledgeBaseIDs {
+			id := strings.TrimSpace(raw)
+			if id == "" {
+				continue
+			}
+			if seen[id] {
+				continue
+			}
+			if _, ok := byID[id]; !ok {
+				return nil, fmt.Errorf("knowledge base %q is not in team tenant %d", id, tenantID)
+			}
+			seen[id] = true
+			kbIDs = append(kbIDs, id)
 		}
-		seen[id] = true
-		kbIDs = append(kbIDs, id)
 	}
 
 	// Keep the generated order stable for comparison and API responses.
 	// The team KB stays first; external KBs follow in request order.
-	endpointName := s.cfg.EndpointPrefix + worker
+	tools := append([]string(nil), s.cfg.MCPTools...)
+	if req.Writer {
+		tools = appendUniqueStrings(tools, defaultWriteTools...)
+	}
 	existing, err := s.wk.ListMCPEndpoints(ctx, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("list MCP endpoints for tenant %d: %w", tenantID, err)
@@ -476,10 +492,10 @@ func (s *Service) EnsureAgent(ctx context.Context, req knowledge.EnsureAgentRequ
 	}
 	desired := weknora.MCPEndpointRequest{
 		Name:               endpointName,
-		Description:        "AgentTeams worker " + worker + " knowledge access (team " + team + ")",
+		Description:        description,
 		Enabled:            true,
 		KnowledgeBaseIDs:   kbIDs,
-		Tools:              append([]string(nil), s.cfg.MCPTools...),
+		Tools:              tools,
 		RateLimitPerMinute: s.cfg.RateLimitPerMin,
 	}
 	out := &knowledge.EnsureAgentResponse{
@@ -518,7 +534,7 @@ func (s *Service) EnsureAgent(ctx context.Context, req knowledge.EnsureAgentRequ
 			} else {
 				endpoint.Enabled = desired.Enabled
 				endpoint.KnowledgeBaseIDs = append([]string(nil), kbIDs...)
-				endpoint.Tools = append([]string(nil), s.cfg.MCPTools...)
+				endpoint.Tools = append([]string(nil), tools...)
 				endpoint.RateLimitPerMinute = desired.RateLimitPerMinute
 				endpoint.Description = desired.Description
 			}
@@ -547,10 +563,21 @@ func (s *Service) EnsureAgent(ctx context.Context, req knowledge.EnsureAgentRequ
 	return out, nil
 }
 
-// RevokeAgent removes the deterministic WeKnora MCP endpoint for a Worker.
-// The team tenant and team knowledge base are intentionally retained: they
-// are the team's knowledge accumulation, not the Worker's ephemeral grant.
+// RevokeAgent removes the deterministic read and write WeKnora MCP endpoints
+// for a Worker. The team tenant and team knowledge base are intentionally
+// retained: they are the team's knowledge accumulation, not the Worker's
+// ephemeral grant.
 func (s *Service) RevokeAgent(ctx context.Context, team, worker, endpointID string) error {
+	return s.revokeAgentEndpoints(ctx, team, worker, endpointID, false)
+}
+
+// RevokeAgentWriter removes only the team leader's curation endpoint, for
+// example when the Worker is no longer the team's leader.
+func (s *Service) RevokeAgentWriter(ctx context.Context, team, worker, endpointID string) error {
+	return s.revokeAgentEndpoints(ctx, team, worker, endpointID, true)
+}
+
+func (s *Service) revokeAgentEndpoints(ctx context.Context, team, worker, endpointID string, writerOnly bool) error {
 	team = strings.TrimSpace(team)
 	worker = strings.TrimSpace(worker)
 	if team == "" || worker == "" {
@@ -579,13 +606,18 @@ func (s *Service) RevokeAgent(ctx context.Context, team, worker, endpointID stri
 	if err != nil {
 		return fmt.Errorf("list MCP endpoints for tenant %d: %w", tenantID, err)
 	}
-	endpointName := s.cfg.EndpointPrefix + worker
+	readName := s.cfg.EndpointPrefix + worker
+	names := map[string]bool{readName + knowledge.EndpointWriterSuffix: true}
+	if !writerOnly {
+		names[readName] = true
+	}
 	for i := range endpoints {
-		if endpoints[i].ID == endpointID || endpoints[i].Name == endpointName {
-			if err := s.wk.DeleteMCPEndpoint(ctx, tenantID, endpoints[i].ID); err != nil {
-				return fmt.Errorf("delete MCP endpoint %q in tenant %d: %w", endpoints[i].ID, tenantID, err)
-			}
-			return nil
+		ep := endpoints[i]
+		if !names[ep.Name] && (writerOnly || endpointID == "" || ep.ID != endpointID) {
+			continue
+		}
+		if err := s.wk.DeleteMCPEndpoint(ctx, tenantID, ep.ID); err != nil {
+			return fmt.Errorf("delete MCP endpoint %q in tenant %d: %w", ep.ID, tenantID, err)
 		}
 	}
 	return nil
@@ -626,6 +658,21 @@ func sameStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func appendUniqueStrings(base []string, extra ...string) []string {
+	seen := make(map[string]bool, len(base)+len(extra))
+	for _, item := range base {
+		seen[item] = true
+	}
+	for _, item := range extra {
+		if item == "" || seen[item] {
+			continue
+		}
+		base = append(base, item)
+		seen[item] = true
+	}
+	return base
 }
 
 func (s *Service) knowledgeBaseName(team string) string {

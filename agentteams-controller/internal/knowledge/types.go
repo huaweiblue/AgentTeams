@@ -11,8 +11,14 @@ import (
 
 const (
 	// MCPServerName is the stable name of the WeKnora MCP server projected
-	// into a Worker's runtime configuration.
+	// into a Worker's runtime configuration for read access.
 	MCPServerName = "weknora"
+	// MCPServerWriterName is the name of the write-capable server granted to
+	// a team leader for curating the team's knowledge base.
+	MCPServerWriterName = "weknora-write"
+	// EndpointWriterSuffix distinguishes the write endpoint from the worker's
+	// read endpoint in the team tenant.
+	EndpointWriterSuffix = "-writer"
 	// MaxDocumentBytes is the largest document the dashboard may upload into
 	// a team knowledge base. WeKnora's own default upload cap is 50 MiB.
 	MaxDocumentBytes = 50 << 20
@@ -51,6 +57,10 @@ type EnsureAgentRequest struct {
 	// token and returns it once.
 	EndpointID  string `json:"endpointId,omitempty"`
 	RotateToken bool   `json:"rotateToken,omitempty"`
+	// Writer is true when the endpoint is the team-leader curation endpoint.
+	// It is scoped to the team knowledge base and exposes only the read
+	// tools plus add_document/update_document.
+	Writer bool `json:"writer,omitempty"`
 }
 
 type EnsureAgentResponse struct {
@@ -72,6 +82,7 @@ type RevokeAgentRequest struct {
 	Team       string `json:"team"`
 	Worker     string `json:"worker"`
 	EndpointID string `json:"endpointId,omitempty"`
+	Writer     bool   `json:"writer,omitempty"`
 }
 
 // Provisioner is the controller-side provisioner client interface.
@@ -79,6 +90,8 @@ type Provisioner interface {
 	EnsureTeam(ctx context.Context, team string) (*EnsureTeamResponse, error)
 	EnsureAgent(ctx context.Context, req EnsureAgentRequest) (*EnsureAgentResponse, error)
 	RevokeAgent(ctx context.Context, team, worker, endpointID string) error
+	// RevokeAgentWriter removes only the leader's write endpoint.
+	RevokeAgentWriter(ctx context.Context, team, worker, endpointID string) error
 }
 
 // KnowledgeBaseSummary is the dashboard-facing view of one knowledge base in

@@ -17,13 +17,16 @@ import (
 )
 
 const (
-	knowledgeSecretPrefix     = "knowledge-"
-	knowledgeSecretToken      = "token"
-	knowledgeSecretEndpointID = "endpoint-id"
-	knowledgeSecretMCPURL     = "mcp-url"
-	knowledgeSecretTenantID   = "tenant-id"
-	knowledgeSecretTeam       = "team"
-	knowledgeSecretWorker     = "worker"
+	knowledgeSecretPrefix           = "knowledge-"
+	knowledgeSecretToken            = "token"
+	knowledgeSecretEndpointID       = "endpoint-id"
+	knowledgeSecretMCPURL           = "mcp-url"
+	knowledgeSecretWriterToken      = "writer-token"
+	knowledgeSecretWriterEndpointID = "writer-endpoint-id"
+	knowledgeSecretWriterMCPURL     = "writer-mcp-url"
+	knowledgeSecretTenantID         = "tenant-id"
+	knowledgeSecretTeam             = "team"
+	knowledgeSecretWorker           = "worker"
 )
 
 // knowledgeSecretName derives a deterministic, DNS-safe Secret name for a
@@ -44,28 +47,35 @@ func knowledgeSecretName(workerName string) string {
 	return knowledgeSecretPrefix + strings.TrimRight(workerName[:max], "-.") + suffix
 }
 
-// reconcileWorkerKnowledge ensures the worker's WeKnora MCP endpoint and
-// stores its one-time bearer token in a controller-owned Secret. It returns
-// the MCP server that can be projected into runtime configuration.
+// reconcileWorkerKnowledge ensures the worker's WeKnora read MCP endpoint and,
+// for a team leader, its separate curation endpoint. Tokens are stored in one
+// controller-owned Secret and only projected into runtime configuration.
 func reconcileWorkerKnowledge(
 	ctx context.Context,
 	c client.Client,
 	prov knowledge.Provisioner,
 	w *v1beta1.Worker,
 	teamName string,
-) (*v1beta1.MCPServer, error) {
+	isLeader bool,
+) ([]*v1beta1.MCPServer, error) {
 	if prov == nil || strings.TrimSpace(teamName) == "" {
 		return nil, nil
 	}
 	secretName := knowledgeSecretName(w.Name)
 
 	existingSecret := &corev1.Secret{}
-	var existingToken, existingEndpointID, currentTeam string
+	data := map[string][]byte{}
+	var existingToken, existingEndpointID, existingWriterToken, existingWriterEndpointID, currentTeam string
 	err := c.Get(ctx, client.ObjectKey{Namespace: w.Namespace, Name: secretName}, existingSecret)
 	switch {
 	case err == nil:
+		for key, value := range existingSecret.Data {
+			data[key] = append([]byte(nil), value...)
+		}
 		existingToken = string(existingSecret.Data[knowledgeSecretToken])
 		existingEndpointID = string(existingSecret.Data[knowledgeSecretEndpointID])
+		existingWriterToken = string(existingSecret.Data[knowledgeSecretWriterToken])
+		existingWriterEndpointID = string(existingSecret.Data[knowledgeSecretWriterEndpointID])
 		currentTeam = string(existingSecret.Data[knowledgeSecretTeam])
 	case apierrors.IsNotFound(err):
 	default:
@@ -78,7 +88,7 @@ func reconcileWorkerKnowledge(
 			currentTeam = prev.Team
 		}
 	}
-	// Moving a Worker directly between teams must revoke the endpoint in the
+	// Moving a Worker directly between teams must revoke the endpoints in the
 	// old tenant before creating the binding in the new tenant. The same name
 	// could otherwise leave an accessible token behind in the old team.
 	if currentTeam != "" && currentTeam != teamName {
@@ -88,6 +98,9 @@ func reconcileWorkerKnowledge(
 		}
 		existingToken = ""
 		existingEndpointID = ""
+		existingWriterToken = ""
+		existingWriterEndpointID = ""
+		data = map[string][]byte{}
 		prev = nil
 	}
 
@@ -123,31 +136,36 @@ func reconcileWorkerKnowledge(
 		return nil, err
 	}
 
-	data := map[string][]byte{
-		knowledgeSecretToken:      []byte(token),
-		knowledgeSecretEndpointID: []byte(resp.EndpointID),
-		knowledgeSecretMCPURL:     []byte(resp.MCPURL),
-		knowledgeSecretTenantID:   []byte(fmt.Sprintf("%d", resp.TenantID)),
-		knowledgeSecretTeam:       []byte(teamName),
-		knowledgeSecretWorker:     []byte(w.Name),
-	}
-	if err := upsertKnowledgeSecret(ctx, c, w, secretName, data); err != nil {
-		setKnowledgeNotReady(w, teamName, secretName, err)
-		return nil, err
-	}
+	data[knowledgeSecretToken] = []byte(token)
+	data[knowledgeSecretEndpointID] = []byte(resp.EndpointID)
+	data[knowledgeSecretMCPURL] = []byte(resp.MCPURL)
+	data[knowledgeSecretTenantID] = []byte(fmt.Sprintf("%d", resp.TenantID))
+	data[knowledgeSecretTeam] = []byte(teamName)
+	data[knowledgeSecretWorker] = []byte(w.Name)
 
-	ks := &v1beta1.KnowledgeStatus{
-		Team:              teamName,
-		TenantID:          resp.TenantID,
-		TenantName:        resp.TenantName,
-		KnowledgeBaseID:   resp.KnowledgeBaseID,
-		KnowledgeBaseName: resp.KnowledgeBaseName,
-		EndpointID:        resp.EndpointID,
-		EndpointName:      resp.EndpointName,
-		MCPURL:            resp.MCPURL,
-		SecretName:        secretName,
-		Ready:             true,
+	servers := make([]*v1beta1.MCPServer, 0, 2)
+	servers = append(servers, &v1beta1.MCPServer{
+		Name:      knowledge.MCPServerName,
+		URL:       resp.MCPURL,
+		Transport: "http",
+		Headers:   map[string]string{"Authorization": "Bearer " + token},
+	})
+
+	ks := &v1beta1.KnowledgeStatus{}
+	if prev != nil {
+		*ks = *prev
 	}
+	ks.Team = teamName
+	ks.TenantID = resp.TenantID
+	ks.TenantName = resp.TenantName
+	ks.KnowledgeBaseID = resp.KnowledgeBaseID
+	ks.KnowledgeBaseName = resp.KnowledgeBaseName
+	ks.EndpointID = resp.EndpointID
+	ks.EndpointName = resp.EndpointName
+	ks.MCPURL = resp.MCPURL
+	ks.SecretName = secretName
+	ks.Ready = true
+	ks.Message = ""
 	if prev != nil {
 		if ks.TenantName == "" {
 			ks.TenantName = prev.TenantName
@@ -156,13 +174,93 @@ func reconcileWorkerKnowledge(
 			ks.KnowledgeBaseName = prev.KnowledgeBaseName
 		}
 	}
+
+	var writerErr error
+	if isLeader {
+		writerReq := knowledge.EnsureAgentRequest{
+			Team:   teamName,
+			Worker: w.Name,
+			Writer: true,
+		}
+		if prev != nil && prev.WriterEndpointID != "" {
+			writerReq.EndpointID = prev.WriterEndpointID
+		}
+		if writerReq.EndpointID == "" {
+			writerReq.EndpointID = existingWriterEndpointID
+		}
+		if existingWriterToken == "" {
+			writerReq.RotateToken = true
+		}
+		writerResp, err := prov.EnsureAgent(ctx, writerReq)
+		if err != nil {
+			writerErr = err
+			ks.WriterReady = false
+			ks.WriterMessage = truncateKnowledgeMessage(err)
+			if ks.WriterEndpointID == "" {
+				ks.WriterEndpointID = existingWriterEndpointID
+			}
+			if ks.WriterMCPURL == "" {
+				ks.WriterMCPURL = string(existingSecret.Data[knowledgeSecretWriterMCPURL])
+			}
+		} else {
+			writerToken := writerResp.Token
+			if writerToken == "" {
+				writerToken = existingWriterToken
+			}
+			if writerToken == "" {
+				writerErr = errors.New("knowledge provisioner returned no writer endpoint token")
+				ks.WriterReady = false
+				ks.WriterMessage = writerErr.Error()
+			} else {
+				data[knowledgeSecretWriterToken] = []byte(writerToken)
+				data[knowledgeSecretWriterEndpointID] = []byte(writerResp.EndpointID)
+				data[knowledgeSecretWriterMCPURL] = []byte(writerResp.MCPURL)
+				ks.WriterEndpointID = writerResp.EndpointID
+				ks.WriterEndpointName = writerResp.EndpointName
+				ks.WriterMCPURL = writerResp.MCPURL
+				ks.WriterReady = true
+				ks.WriterMessage = ""
+				servers = append(servers, &v1beta1.MCPServer{
+					Name:      knowledge.MCPServerWriterName,
+					URL:       writerResp.MCPURL,
+					Transport: "http",
+					Headers:   map[string]string{"Authorization": "Bearer " + writerToken},
+				})
+			}
+		}
+	} else {
+		hasWriter := existingWriterToken != "" || existingWriterEndpointID != "" ||
+			(prev != nil && (prev.WriterEndpointID != "" || prev.WriterMCPURL != "" || prev.WriterReady))
+		if hasWriter {
+			if err := prov.RevokeAgentWriter(ctx, teamName, w.Name, existingWriterEndpointID); err != nil {
+				writerErr = err
+				ks.WriterReady = false
+				ks.WriterMessage = truncateKnowledgeMessage(err)
+				if ks.WriterEndpointID == "" {
+					ks.WriterEndpointID = existingWriterEndpointID
+				}
+				if ks.WriterMCPURL == "" {
+					ks.WriterMCPURL = string(existingSecret.Data[knowledgeSecretWriterMCPURL])
+				}
+			} else {
+				delete(data, knowledgeSecretWriterToken)
+				delete(data, knowledgeSecretWriterEndpointID)
+				delete(data, knowledgeSecretWriterMCPURL)
+				ks.WriterEndpointID = ""
+				ks.WriterEndpointName = ""
+				ks.WriterMCPURL = ""
+				ks.WriterReady = false
+				ks.WriterMessage = ""
+			}
+		}
+	}
+
+	if err := upsertKnowledgeSecret(ctx, c, w, secretName, data); err != nil {
+		setKnowledgeNotReady(w, teamName, secretName, err)
+		return servers, err
+	}
 	w.Status.Knowledge = ks
-	return &v1beta1.MCPServer{
-		Name:      knowledge.MCPServerName,
-		URL:       resp.MCPURL,
-		Transport: "http",
-		Headers:   map[string]string{"Authorization": "Bearer " + token},
-	}, nil
+	return servers, writerErr
 }
 
 func setKnowledgeNotReady(w *v1beta1.Worker, teamName, secretName string, cause error) {
@@ -173,10 +271,7 @@ func setKnowledgeNotReady(w *v1beta1.Worker, teamName, secretName string, cause 
 	ks.Team = teamName
 	ks.SecretName = secretName
 	ks.Ready = false
-	msg := strings.TrimSpace(cause.Error())
-	if len(msg) > 512 {
-		msg = msg[:512]
-	}
+	msg := truncateKnowledgeMessage(cause)
 	ks.Message = msg
 	w.Status.Knowledge = ks
 }
@@ -294,6 +389,46 @@ func knowledgeMCPServerForWorker(
 		Transport: "http",
 		Headers:   map[string]string{"Authorization": "Bearer " + token},
 	}, nil
+}
+
+func knowledgeWriterMCPServerForWorker(
+	ctx context.Context,
+	c client.Client,
+	w *v1beta1.Worker,
+) (*v1beta1.MCPServer, error) {
+	ks := w.Status.Knowledge
+	if ks == nil || !ks.WriterReady || ks.SecretName == "" {
+		return nil, nil
+	}
+	secret := &corev1.Secret{}
+	if err := c.Get(ctx, client.ObjectKey{Namespace: w.Namespace, Name: ks.SecretName}, secret); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get knowledge secret %s for worker %s: %w", ks.SecretName, w.Name, err)
+	}
+	token := string(secret.Data[knowledgeSecretWriterToken])
+	url := ks.WriterMCPURL
+	if url == "" {
+		url = string(secret.Data[knowledgeSecretWriterMCPURL])
+	}
+	if token == "" || url == "" {
+		return nil, nil
+	}
+	return &v1beta1.MCPServer{
+		Name:      knowledge.MCPServerWriterName,
+		URL:       url,
+		Transport: "http",
+		Headers:   map[string]string{"Authorization": "Bearer " + token},
+	}, nil
+}
+
+func truncateKnowledgeMessage(err error) string {
+	msg := strings.TrimSpace(err.Error())
+	if len(msg) > 512 {
+		msg = msg[:512]
+	}
+	return msg
 }
 
 func knowledgeStatusChanged(oldStatus, newStatus *v1beta1.KnowledgeStatus) bool {

@@ -104,8 +104,14 @@ func (h *Handler) revokeAgent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"success": false, "error": err.Error()})
 		return
 	}
-	if err := h.svc.RevokeAgent(r.Context(), req.Team, req.Worker, req.EndpointID); err != nil {
-		writeError(w, err)
+	var revokeErr error
+	if req.Writer {
+		revokeErr = h.svc.RevokeAgentWriter(r.Context(), req.Team, req.Worker, req.EndpointID)
+	} else {
+		revokeErr = h.svc.RevokeAgent(r.Context(), req.Team, req.Worker, req.EndpointID)
+	}
+	if revokeErr != nil {
+		writeError(w, revokeErr)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})

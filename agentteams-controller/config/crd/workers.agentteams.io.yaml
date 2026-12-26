@@ -586,6 +586,16 @@ spec:
                       format: int64
                     tenantName:
                       type: string
+                    writerEndpointId:
+                      type: string
+                    writerEndpointName:
+                      type: string
+                    writerMcpUrl:
+                      type: string
+                    writerMessage:
+                      type: string
+                    writerReady:
+                      type: boolean
                 message:
                   type: string
                 exposedPorts:

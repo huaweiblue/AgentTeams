@@ -16,9 +16,10 @@ import (
 )
 
 type fakeKnowledgeProvisioner struct {
-	last    knowledge.EnsureAgentRequest
-	replies []*knowledge.EnsureAgentResponse
-	revoked []string
+	last           knowledge.EnsureAgentRequest
+	replies        []*knowledge.EnsureAgentResponse
+	revoked        []string
+	revokedWriters []string
 }
 
 func (f *fakeKnowledgeProvisioner) EnsureTeam(context.Context, string) (*knowledge.EnsureTeamResponse, error) {
@@ -39,6 +40,11 @@ func (f *fakeKnowledgeProvisioner) EnsureAgent(_ context.Context, req knowledge.
 
 func (f *fakeKnowledgeProvisioner) RevokeAgent(_ context.Context, team, worker, endpointID string) error {
 	f.revoked = append(f.revoked, team+"/"+worker+"/"+endpointID)
+	return nil
+}
+
+func (f *fakeKnowledgeProvisioner) RevokeAgentWriter(_ context.Context, team, worker, endpointID string) error {
+	f.revokedWriters = append(f.revokedWriters, team+"/"+worker+"/"+endpointID)
 	return nil
 }
 
@@ -76,12 +82,12 @@ func TestReconcileWorkerKnowledgeStoresTokenOnce(t *testing.T) {
 	}}}
 	ctx := context.Background()
 
-	server, err := reconcileWorkerKnowledge(ctx, c, prov, worker, "alpha")
+	servers, err := reconcileWorkerKnowledge(ctx, c, prov, worker, "alpha", false)
 	if err != nil {
 		t.Fatalf("reconcile: %v", err)
 	}
-	if server == nil || server.Name != knowledge.MCPServerName || server.Headers["Authorization"] != "Bearer tok-secret" {
-		t.Fatalf("server = %+v", server)
+	if len(servers) != 1 || servers[0].Name != knowledge.MCPServerName || servers[0].Headers["Authorization"] != "Bearer tok-secret" {
+		t.Fatalf("servers = %+v", servers)
 	}
 	if !prov.last.RotateToken || prov.last.EndpointID != "" {
 		t.Fatalf("first request = %+v, want a token rotation without an endpoint id", prov.last)
@@ -107,21 +113,93 @@ func TestReconcileWorkerKnowledgeStoresTokenOnce(t *testing.T) {
 		EndpointID:      "ep-1",
 		MCPURL:          "http://weknora/mcp/ep-1",
 	}}
-	server, err = reconcileWorkerKnowledge(ctx, c, prov, worker, "alpha")
+	servers, err = reconcileWorkerKnowledge(ctx, c, prov, worker, "alpha", false)
 	if err != nil {
 		t.Fatalf("second reconcile: %v", err)
 	}
 	if prov.last.RotateToken || prov.last.EndpointID != "ep-1" {
 		t.Fatalf("second request = %+v, want the stored endpoint without rotation", prov.last)
 	}
-	if server == nil || server.Headers["Authorization"] != "Bearer tok-secret" {
-		t.Fatalf("server after steady state = %+v", server)
+	if len(servers) != 1 || servers[0].Headers["Authorization"] != "Bearer tok-secret" {
+		t.Fatalf("servers after steady state = %+v", servers)
 	}
 	if err := c.Get(ctx, client.ObjectKey{Namespace: "default", Name: "knowledge-alpha-dev"}, &secret); err != nil {
 		t.Fatalf("get secret after steady state: %v", err)
 	}
 	if got := string(secret.Data[knowledgeSecretToken]); got != "tok-secret" {
 		t.Fatalf("token changed during steady state: %q", got)
+	}
+}
+
+func TestReconcileWorkerKnowledgeLeaderGetsWriterAndDemotionRevokesIt(t *testing.T) {
+	scheme := newKnowledgeTestScheme(t)
+	worker := &v1beta1.Worker{
+		ObjectMeta: metav1.ObjectMeta{Name: "alpha-lead", Namespace: "default", UID: "worker-uid"},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(worker).Build()
+	prov := &fakeKnowledgeProvisioner{replies: []*knowledge.EnsureAgentResponse{
+		{
+			TenantID: 42, KnowledgeBaseID: "kb-1", KnowledgeBaseName: "alpha-knowledge",
+			EndpointID: "ep-read", EndpointName: "agentteams-alpha-lead",
+			MCPURL: "http://weknora/mcp/ep-read", Token: "read-token",
+		},
+		{
+			TenantID: 42, KnowledgeBaseID: "kb-1", KnowledgeBaseName: "alpha-knowledge",
+			EndpointID: "ep-write", EndpointName: "agentteams-alpha-lead-writer",
+			MCPURL: "http://weknora/mcp/ep-write", Token: "write-token",
+		},
+	}}
+	ctx := context.Background()
+
+	servers, err := reconcileWorkerKnowledge(ctx, c, prov, worker, "alpha", true)
+	if err != nil {
+		t.Fatalf("leader reconcile: %v", err)
+	}
+	if len(servers) != 2 || servers[0].Name != knowledge.MCPServerName || servers[1].Name != knowledge.MCPServerWriterName {
+		t.Fatalf("servers = %+v", servers)
+	}
+	if servers[1].Headers["Authorization"] != "Bearer write-token" {
+		t.Fatalf("writer server = %+v", servers[1])
+	}
+	if !prov.last.Writer {
+		t.Fatalf("writer ensure request = %+v", prov.last)
+	}
+	if worker.Status.Knowledge == nil || !worker.Status.Knowledge.WriterReady ||
+		worker.Status.Knowledge.WriterEndpointID != "ep-write" ||
+		worker.Status.Knowledge.WriterMCPURL != "http://weknora/mcp/ep-write" {
+		t.Fatalf("leader status = %+v", worker.Status.Knowledge)
+	}
+	var secret corev1.Secret
+	if err := c.Get(ctx, client.ObjectKey{Namespace: "default", Name: "knowledge-alpha-lead"}, &secret); err != nil {
+		t.Fatalf("get secret: %v", err)
+	}
+	if got := string(secret.Data[knowledgeSecretWriterToken]); got != "write-token" {
+		t.Fatalf("writer token = %q", got)
+	}
+
+	// Demotion keeps read access but revokes and forgets the writer endpoint.
+	prov.replies = []*knowledge.EnsureAgentResponse{{
+		TenantID: 42, KnowledgeBaseID: "kb-1", EndpointID: "ep-read",
+		MCPURL: "http://weknora/mcp/ep-read",
+	}}
+	servers, err = reconcileWorkerKnowledge(ctx, c, prov, worker, "alpha", false)
+	if err != nil {
+		t.Fatalf("demotion reconcile: %v", err)
+	}
+	if len(servers) != 1 || servers[0].Name != knowledge.MCPServerName {
+		t.Fatalf("servers after demotion = %+v", servers)
+	}
+	if len(prov.revokedWriters) != 1 || prov.revokedWriters[0] != "alpha/alpha-lead/ep-write" {
+		t.Fatalf("revoked writers = %v", prov.revokedWriters)
+	}
+	if worker.Status.Knowledge.WriterReady || worker.Status.Knowledge.WriterEndpointID != "" || worker.Status.Knowledge.WriterMCPURL != "" {
+		t.Fatalf("writer status after demotion = %+v", worker.Status.Knowledge)
+	}
+	if err := c.Get(ctx, client.ObjectKey{Namespace: "default", Name: "knowledge-alpha-lead"}, &secret); err != nil {
+		t.Fatalf("get secret after demotion: %v", err)
+	}
+	if _, ok := secret.Data[knowledgeSecretWriterToken]; ok {
+		t.Fatalf("writer token persisted after demotion: %v", secret.Data)
 	}
 }
 
@@ -145,15 +223,15 @@ func TestReconcileWorkerKnowledgeRevokesOldTeam(t *testing.T) {
 	prov := &fakeKnowledgeProvisioner{replies: []*knowledge.EnsureAgentResponse{{
 		TenantID: 43, KnowledgeBaseID: "kb-2", EndpointID: "ep-new", MCPURL: "http://weknora/mcp/ep-new", Token: "new-token",
 	}}}
-	server, err := reconcileWorkerKnowledge(context.Background(), c, prov, worker, "new")
+	servers, err := reconcileWorkerKnowledge(context.Background(), c, prov, worker, "new", false)
 	if err != nil {
 		t.Fatalf("reconcile: %v", err)
 	}
 	if len(prov.revoked) != 1 || prov.revoked[0] != "old/alpha-dev/ep-old" {
 		t.Fatalf("revoked = %v, want old endpoint", prov.revoked)
 	}
-	if server == nil || server.Headers["Authorization"] != "Bearer new-token" {
-		t.Fatalf("server = %+v, want new token", server)
+	if len(servers) != 1 || servers[0].Headers["Authorization"] != "Bearer new-token" {
+		t.Fatalf("servers = %+v, want new token", servers)
 	}
 	if worker.Status.Knowledge == nil || worker.Status.Knowledge.Team != "new" || worker.Status.Knowledge.EndpointID != "ep-new" {
 		t.Fatalf("status = %+v", worker.Status.Knowledge)

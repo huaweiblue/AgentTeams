@@ -541,6 +541,15 @@ type KnowledgeStatus struct {
 	SecretName        string `json:"secretName,omitempty"`
 	Ready             bool   `json:"ready,omitempty"`
 	Message           string `json:"message,omitempty"`
+
+	// WriterEndpointID/Name/MCPURL describe the team leader's optional
+	// curation endpoint. Its token is stored in the same Secret under the
+	// writer-* keys. A non-leader worker has these fields cleared.
+	WriterEndpointID   string `json:"writerEndpointId,omitempty"`
+	WriterEndpointName string `json:"writerEndpointName,omitempty"`
+	WriterMCPURL       string `json:"writerMcpUrl,omitempty"`
+	WriterReady        bool   `json:"writerReady,omitempty"`
+	WriterMessage      string `json:"writerMessage,omitempty"`
 }
 
 // ExposedPortStatus records a port that has been exposed via Higress.
@@ -739,6 +748,10 @@ type TeamStatus struct {
 	ReadyWorkers       int    `json:"readyWorkers,omitempty"`
 	TotalWorkers       int    `json:"totalWorkers,omitempty"`
 	Message            string `json:"message,omitempty"`
+	// LastKnowledgeCurationAt is the RFC3339 UTC time the controller last sent
+	// a scheduled team-knowledge curation prompt to the leader. Empty means
+	// none has been sent yet, so the first ready reconciliation triggers one.
+	LastKnowledgeCurationAt string `json:"lastKnowledgeCurationAt,omitempty"`
 	// Knowledge is the controller-owned Team knowledge base binding.
 	Knowledge *KnowledgeStatus `json:"knowledge,omitempty"`
 	// Members carries per-member state (one entry per leader + worker).

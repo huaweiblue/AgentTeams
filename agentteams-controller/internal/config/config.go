@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	v1beta1 "github.com/agentscope-ai/AgentTeams/agentteams-controller/api/v1beta1"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/agentconfig"
@@ -234,6 +235,9 @@ type Config struct {
 	// controller to the provisioner service over the cluster network.
 	KnowledgeProvisionerURL   string
 	KnowledgeProvisionerToken string
+	// KnowledgeCurationInterval is how long the controller waits between
+	// scheduled team-knowledge curation prompts. Zero disables the scheduler.
+	KnowledgeCurationInterval time.Duration
 
 	// Pre-resolved worker environment defaults (passed to worker containers)
 	WorkerEnv WorkerEnvDefaults
@@ -474,6 +478,7 @@ func LoadConfig() *Config {
 
 		KnowledgeProvisionerURL:   strings.TrimRight(os.Getenv("AGENTTEAMS_KNOWLEDGE_PROVISIONER_URL"), "/"),
 		KnowledgeProvisionerToken: os.Getenv("AGENTTEAMS_KNOWLEDGE_PROVISIONER_TOKEN"),
+		KnowledgeCurationInterval: knowledgeCurationInterval(),
 
 		WorkerEnv: WorkerEnvDefaults{
 			MatrixDomain:         envOrDefault("AGENTTEAMS_MATRIX_DOMAIN", "matrix-local.agentteams.io:8080"),
@@ -737,6 +742,32 @@ func envOrDefaultInt(key string, defaultVal int) int {
 		}
 	}
 	return defaultVal
+}
+
+// knowledgeCurationInterval reads the team knowledge curation schedule. The
+// default is daily; "0"/"off"/"false" disables the controller-driven wake.
+// An invalid or negative value falls back to the default.
+func knowledgeCurationInterval() time.Duration {
+	const defaultInterval = 24 * time.Hour
+	raw := strings.TrimSpace(os.Getenv("AGENTTEAMS_KNOWLEDGE_CURATION_INTERVAL"))
+	if raw == "" {
+		return defaultInterval
+	}
+	switch strings.ToLower(raw) {
+	case "0", "off", "false":
+		return 0
+	}
+	if seconds, err := strconv.Atoi(raw); err == nil {
+		if seconds < 0 {
+			return defaultInterval
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	interval, err := time.ParseDuration(raw)
+	if err != nil || interval < 0 {
+		return defaultInterval
+	}
+	return interval
 }
 
 func envBool(key string) bool {

@@ -137,6 +137,15 @@ func (c *Client) RevokeAgent(ctx context.Context, team, worker, endpointID strin
 	}, nil)
 }
 
+func (c *Client) RevokeAgentWriter(ctx context.Context, team, worker, endpointID string) error {
+	return c.do(ctx, http.MethodPost, "/v1/agents/revoke", RevokeAgentRequest{
+		Team:       team,
+		Worker:     worker,
+		EndpointID: endpointID,
+		Writer:     true,
+	}, nil)
+}
+
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
 	if c.baseURL == "" {
 		return errors.New("knowledge provisioner URL is not configured")

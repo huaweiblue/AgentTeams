@@ -756,16 +756,22 @@ func (a *App) initReconcilers(_ context.Context) error {
 		return fmt.Errorf("setup WorkerReconciler: %w", err)
 	}
 
+	var knowledgeCurationSender controller.TeamKnowledgeCurationSender
+	if sender, ok := a.matrix.(controller.TeamKnowledgeCurationSender); ok {
+		knowledgeCurationSender = sender
+	}
 	if _, err := (&controller.TeamReconciler{
-		Client:               a.mgr.GetClient(),
-		ObservabilityReader:  a.mgr.GetAPIReader(),
-		Provisioner:          a.provisioner,
-		KnowledgeProvisioner: a.knowledgeProvisioner(),
-		Deployer:             a.deployer,
-		ManagerConfig:        a.managerConfig,
-		DefaultRuntime:       a.cfg.DefaultWorkerRuntime,
-		GatewayClient:        a.gateway,
-		SystemAdminUser:      a.cfg.MatrixAdminUser,
+		Client:                    a.mgr.GetClient(),
+		ObservabilityReader:       a.mgr.GetAPIReader(),
+		Provisioner:               a.provisioner,
+		KnowledgeProvisioner:      a.knowledgeProvisioner(),
+		Deployer:                  a.deployer,
+		ManagerConfig:             a.managerConfig,
+		DefaultRuntime:            a.cfg.DefaultWorkerRuntime,
+		GatewayClient:             a.gateway,
+		KnowledgeCurationSender:   knowledgeCurationSender,
+		KnowledgeCurationInterval: a.cfg.KnowledgeCurationInterval,
+		SystemAdminUser:           a.cfg.MatrixAdminUser,
 	}).SetupWithManager(a.mgr); err != nil {
 		return fmt.Errorf("setup TeamReconciler: %w", err)
 	}

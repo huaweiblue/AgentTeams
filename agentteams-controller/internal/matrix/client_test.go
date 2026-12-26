@@ -1077,6 +1077,49 @@ func TestAdminCommand(t *testing.T) {
 	}
 }
 
+func TestSendMessageWithMentions(t *testing.T) {
+	var (
+		gotAuth  string
+		gotBody  string
+		gotMents []interface{}
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut ||
+			len(r.URL.Path) <= len("/_matrix/client/v3/rooms/") ||
+			r.URL.Path[:len("/_matrix/client/v3/rooms/")] != "/_matrix/client/v3/rooms/" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		gotAuth = r.Header.Get("Authorization")
+		var body map[string]interface{}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotBody, _ = body["body"].(string)
+		if mentions, ok := body["m.mentions"].(map[string]interface{}); ok {
+			gotMents, _ = mentions["user_ids"].([]interface{})
+		}
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"event_id":"$evt"}`))
+	}))
+	defer server.Close()
+
+	c := NewTuwunelClient(Config{ServerURL: server.URL, Domain: "test.domain"}, server.Client())
+	err := c.SendMessageWithMentions(context.Background(), "!team:test.domain", "team-admin-token",
+		"@leader:test.domain please curate", []string{"@leader:test.domain"})
+	if err != nil {
+		t.Fatalf("SendMessageWithMentions: %v", err)
+	}
+	if gotAuth != "Bearer team-admin-token" {
+		t.Errorf("Authorization = %q, want team-admin-token", gotAuth)
+	}
+	if gotBody != "@leader:test.domain please curate" {
+		t.Errorf("body = %q", gotBody)
+	}
+	if len(gotMents) != 1 || gotMents[0] != "@leader:test.domain" {
+		t.Errorf("m.mentions.user_ids = %#v, want [@leader:test.domain]", gotMents)
+	}
+}
+
 func TestSendMessageAsAdmin(t *testing.T) {
 	var (
 		gotAuthHeader string

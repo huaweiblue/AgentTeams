@@ -338,13 +338,14 @@ func (r *WorkerReconciler) reconcileNormal(ctx context.Context, w *v1beta1.Worke
 	}
 	configContext := mctx
 	if inTeam && r.KnowledgeProvisioner != nil {
-		server, knowledgeErr := reconcileWorkerKnowledge(ctx, r.Client, r.KnowledgeProvisioner, w, mctx.TeamName)
+		servers, knowledgeErr := reconcileWorkerKnowledge(ctx, r.Client, r.KnowledgeProvisioner, w, mctx.TeamName, teamRole == RoleTeamLeader)
 		if knowledgeErr != nil {
 			// Knowledge access is an additive capability. Keep the Worker
 			// running when WeKnora is temporarily unavailable; the periodic
 			// reconcile retries and TeamReconciler observes the status change.
 			logger.Error(knowledgeErr, "worker knowledge provisioning failed (non-fatal)", "worker", w.Name, "team", mctx.TeamName)
-		} else if server != nil {
+		}
+		for _, server := range servers {
 			configContext.Spec = withKnowledgeMCPServer(configContext.Spec, server)
 		}
 	}
