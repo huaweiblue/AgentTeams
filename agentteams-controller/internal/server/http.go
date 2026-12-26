@@ -57,6 +57,10 @@ type ServerDeps struct {
 	PromptOriginPublicKey string
 	Provisioner           *service.Provisioner // for Matrix token refresh
 
+	// WebhookBaseURL builds the public webhook URL returned once at
+	// create/rotate time. Empty falls back to the inbound request origin.
+	WebhookBaseURL string
+
 	AdminPasswordRotation *credentials.AdminPasswordRotation
 
 	GatewayURL            string
@@ -162,6 +166,8 @@ func NewHTTPServer(addr string, deps ServerDeps) *HTTPServer {
 	mux.Handle("POST /api/v1/teams/{name}/task-rooms/{roomId}/join-humans", mw.Authenticate(http.HandlerFunc(s.coordination.JoinTaskRoomHumans)))
 	mux.Handle("GET /api/v1/coordination/events/{id}", mw.Authenticate(http.HandlerFunc(s.coordination.GetEvent)))
 	mux.Handle("POST /api/v1/coordination/events/{id}/phase", mw.Authenticate(http.HandlerFunc(s.coordination.NativePhase)))
+	webhooks := NewWebhookHandler(deps, s.coordination)
+	mux.Handle("POST /api/v1/webhooks/teams/{name}/{webhookId}/{token}", http.HandlerFunc(webhooks.Receive))
 
 	// Container-level telemetry is restricted to administrator/Manager
 	// identities; scoped Humans, Leaders and Workers cannot read host logs.
@@ -297,6 +303,13 @@ func NewHTTPServer(addr string, deps ServerDeps) *HTTPServer {
 	// --- Team module aggregation (read-only; module-update UI) ---
 	mux.Handle("GET /api/v1/teams/{name}/modules", mw.RequireAuthz(authpkg.ActionGet, "team", nameFn)(http.HandlerFunc(rh.GetTeamModules(deps.KubeMode, deps.ContainerPrefix))))
 	mux.Handle("POST /api/v1/teams/{name}/modules/{module}/install", mw.RequireAuthz(authpkg.ActionUpdate, "team", nameFn)(http.HandlerFunc(rh.InstallTeamModule(deps.KubeMode, deps.ContainerPrefix, deps.ResourcePrefix))))
+	// --- Team webhooks (admin/Manager managed; inbound endpoint is bearer-token authenticated) ---
+	mux.Handle("GET /api/v1/teams/{name}/webhooks", mw.RequireAuthz(authpkg.ActionGet, "team", nameFn)(http.HandlerFunc(webhooks.List)))
+	mux.Handle("POST /api/v1/teams/{name}/webhooks", mw.RequireAuthz(authpkg.ActionCreate, "team", nameFn)(http.HandlerFunc(webhooks.Create)))
+	mux.Handle("POST /api/v1/teams/{name}/webhooks/preview", mw.RequireAuthz(authpkg.ActionUpdate, "team", nameFn)(http.HandlerFunc(webhooks.Preview)))
+	mux.Handle("PATCH /api/v1/teams/{name}/webhooks/{webhookId}", mw.RequireAuthz(authpkg.ActionUpdate, "team", nameFn)(http.HandlerFunc(webhooks.Update)))
+	mux.Handle("DELETE /api/v1/teams/{name}/webhooks/{webhookId}", mw.RequireAuthz(authpkg.ActionDelete, "team", nameFn)(http.HandlerFunc(webhooks.Delete)))
+	mux.Handle("POST /api/v1/teams/{name}/webhooks/{webhookId}/rotate", mw.RequireAuthz(authpkg.ActionUpdate, "team", nameFn)(http.HandlerFunc(webhooks.RotateToken)))
 
 	// Humans
 	mux.Handle("POST /api/v1/humans", mw.RequireAuthz(authpkg.ActionCreate, "human", nil)(http.HandlerFunc(rh.CreateHuman)))

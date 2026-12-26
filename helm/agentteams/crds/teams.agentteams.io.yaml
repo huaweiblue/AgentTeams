@@ -52,6 +52,51 @@ spec:
                         type: string
                         enum: [team_leader, worker]
                         description: "Role within the Team. Exactly one member must be team_leader."
+                webhooks:
+                  type: array
+                  description: >
+                    Team-scoped inbound HTTP integrations. Each webhook creates a
+                    formal main Task assigned to the Team Leader; tokens are
+                    persisted only as SHA-256 hashes. Plaintext tokens are
+                    returned once by the create/rotate API.
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [id, name]
+                    properties:
+                      id:
+                        type: string
+                        maxLength: 64
+                        description: Stable webhook identifier used in the inbound URL.
+                      name:
+                        type: string
+                        maxLength: 128
+                        description: Human-readable label shown in the dashboard.
+                      prompt:
+                        type: string
+                        maxLength: 8000
+                        description: >
+                          Team-authored handling instruction for the Team Leader.
+                          Treated as event context, not a system prompt; it cannot
+                          change tools, roles or approval policy.
+                      enabled:
+                        type: boolean
+                        description: Whether the inbound endpoint accepts deliveries.
+                      tokenHash:
+                        type: string
+                        maxLength: 64
+                        description: Hex SHA-256 of the plaintext URL token.
+                      tokenHint:
+                        type: string
+                        maxLength: 16
+                        description: Non-secret token suffix for dashboard recognition.
+                      createdBy:
+                        type: string
+                        maxLength: 253
+                      createdAt:
+                        type: string
+                      updatedAt:
+                        type: string
                 peerMentions:
                   type: boolean
                   description: "Whether team workers can @mention each other in group rooms (default: true)"

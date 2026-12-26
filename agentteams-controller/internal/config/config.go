@@ -131,6 +131,11 @@ type Config struct {
 	// Controller URL (advertised to workers for STS refresh etc.)
 	ControllerURL string
 
+	// WebhookBaseURL is the externally reachable controller base used to build
+	// the one-time team webhook URLs returned by the dashboard API. Falls back to
+	// ControllerURL, then to the inbound request's scheme/host.
+	WebhookBaseURL string
+
 	// ControllerName identifies this controller instance. When multiple
 	// agentteams-controller deployments live in the same namespace (e.g. separate
 	// Helm releases), each must use a distinct LeaderElection lease to avoid
@@ -407,6 +412,7 @@ func LoadConfig() *Config {
 		K8sManagerMemory:        envOrDefault("AGENTTEAMS_K8S_MANAGER_MEMORY", "4Gi"),
 
 		ControllerURL:  os.Getenv("AGENTTEAMS_CONTROLLER_URL"),
+		WebhookBaseURL: firstNonEmpty(os.Getenv("AGENTTEAMS_WEBHOOK_BASE_URL"), os.Getenv("AGENTTEAMS_CONTROLLER_URL")),
 		ControllerName: os.Getenv("AGENTTEAMS_CONTROLLER_NAME"),
 
 		UnifiedEntryEnabled: envBool("AGENTTEAMS_UNIFIED_ENTRY_ENABLED"),

@@ -56,6 +56,10 @@ spec:
                   name: {{ .Values.knowledgeProvisioner.secretName }}
                   key: token
             {{- end }}
+            {{- with .Values.controller.webhookBaseURL }}
+            - name: AGENTTEAMS_WEBHOOK_BASE_URL
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.unifiedEntry.enabled }}
             - name: AGENTTEAMS_UNIFIED_ENTRY_ENABLED
               value: "true"

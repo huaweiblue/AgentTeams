@@ -257,6 +257,11 @@ controller:
     annotations: {}
   # Set AGENTTEAMS_VOICE_NAVIGATION_MODEL here to override credentials.defaultModel for voice navigation.
   env: {}
+  # Base URL used to build the one-time Team Webhook URLs returned by the API.
+  # It must be reachable by the webhook caller (for example Alertmanager).
+  # Empty falls back to the controller's internal URL (works for in-cluster
+  # callers such as Alertmanager); external callers should set it explicitly.
+  webhookBaseURL: ""
   # MCP authorization policy sync. Each target names an MCP service and the
   # namespace where the controller writes its policy Secret (mcp-authz-<service>,
   # key policy.json), for example {service: mcp-ops-ro, namespace: ops-mcp}.

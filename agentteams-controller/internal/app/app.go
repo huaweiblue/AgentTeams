@@ -852,6 +852,7 @@ func (a *App) initHTTPServer(_ context.Context) error {
 		Backend:               a.registry,
 		Gateway:               a.gateway,
 		OSS:                   a.oss,
+		WebhookBaseURL:        a.cfg.WebhookBaseURL,
 		STS:                   a.stsService,
 		AuthMw:                a.authMw,
 		KubeMode:              a.cfg.KubeMode,

@@ -591,6 +591,13 @@ type TeamSpec struct {
 	// +kubebuilder:validation:MaxItems=128
 	WorkerMembers []TeamWorkerRef `json:"workerMembers,omitempty"`
 
+	// Webhooks are team-scoped inbound HTTP integrations. Each entry owns its
+	// own token, handling prompt and delivery state; an event creates a
+	// formal main Task assigned to the Team Leader. Tokens are stored only as
+	// SHA-256 hashes, so the plaintext is shown once at create/rotate time.
+	// +kubebuilder:validation:MaxItems=20
+	Webhooks []TeamWebhookSpec `json:"webhooks,omitempty"`
+
 	// AllowLeaderPromptEdit permits authorized human requests to the current
 	// Team Leader to edit its own prompt or a Worker prompt in this Team.
 	// Default false.
@@ -643,6 +650,43 @@ type TeamWorkerRef struct {
 	// Role is this member's role within the team: "team_leader" or "worker".
 	// +kubebuilder:validation:Enum=team_leader;worker
 	Role string `json:"role"`
+}
+
+// TeamWebhookSpec is one team-scoped inbound webhook configuration. The
+// plaintext bearer token is never persisted; only TokenHash and a short
+// TokenHint are kept for verification and UI display.
+type TeamWebhookSpec struct {
+	// ID is the stable identifier used in the webhook URL and audit records.
+	// +kubebuilder:validation:MaxLength=64
+	ID string `json:"id"`
+
+	// Name is the human-readable label shown in the dashboard.
+	// +kubebuilder:validation:MaxLength=128
+	Name string `json:"name"`
+
+	// Prompt is the team-authored handling instruction appended to the
+	// deterministic event envelope. It is data for the Leader, not a system
+	// prompt, and cannot change the team's tools, roles or approval policy.
+	// +kubebuilder:validation:MaxLength=8000
+	Prompt string `json:"prompt,omitempty"`
+
+	// Enabled controls whether the inbound endpoint accepts deliveries.
+	Enabled bool `json:"enabled,omitempty"`
+
+	// TokenHash is the hex SHA-256 of the plaintext URL token.
+	// +kubebuilder:validation:MaxLength=64
+	TokenHash string `json:"tokenHash,omitempty"`
+
+	// TokenHint is a short non-secret suffix used to recognize a token in the
+	// dashboard so administrators know which integration a URL belongs to.
+	// +kubebuilder:validation:MaxLength=16
+	TokenHint string `json:"tokenHint,omitempty"`
+
+	// CreatedBy is the authenticated controller user that created the webhook.
+	// +kubebuilder:validation:MaxLength=253
+	CreatedBy string `json:"createdBy,omitempty"`
+	CreatedAt string `json:"createdAt,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 // AllowsLeaderPromptEdit checks current declarative membership for a request
