@@ -73,6 +73,57 @@ func TestGenerateMcporterConfig_PreservesExplicitTransport(t *testing.T) {
 	}
 }
 
+func TestGenerateMcporterConfig_PassesHeadersToDirectServer(t *testing.T) {
+	g := NewGenerator(Config{AIGatewayURL: "https://gw.example.com"})
+	data, err := g.GenerateMcporterConfig("gateway-key", []v1beta1.MCPServer{
+		{
+			Name:      "weknora",
+			URL:       "http://app.weknora.svc.cluster.local:8080/mcp/endpoint-1",
+			Transport: "http",
+			Headers:   map[string]string{"Authorization": "Bearer endpoint-token", "X-Knowledge": "true"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var decoded map[string]map[string]map[string]interface{}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	headers := decoded["mcpServers"]["weknora"]["headers"].(map[string]interface{})
+	if headers["Authorization"] != "Bearer endpoint-token" {
+		t.Errorf("Authorization = %v", headers["Authorization"])
+	}
+	if headers["X-Knowledge"] != "true" {
+		t.Errorf("X-Knowledge = %v", headers["X-Knowledge"])
+	}
+}
+
+func TestGenerateMcporterConfig_GatewayAuthorizationOverridesHeaders(t *testing.T) {
+	g := NewGenerator(Config{AIGatewayURL: "https://gw.example.com"})
+	data, err := g.GenerateMcporterConfig("gateway-key", []v1beta1.MCPServer{
+		{
+			Name:    "github",
+			URL:     "https://gw.example.com/mcp-servers/github/mcp",
+			Headers: map[string]string{"Authorization": "Bearer spoofed", "X-Extra": "ok"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var decoded map[string]map[string]map[string]interface{}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	headers := decoded["mcpServers"]["github"]["headers"].(map[string]interface{})
+	if headers["Authorization"] != "Bearer gateway-key" {
+		t.Errorf("Authorization = %v", headers["Authorization"])
+	}
+	if headers["X-Extra"] != "ok" {
+		t.Errorf("X-Extra = %v", headers["X-Extra"])
+	}
+}
+
 func TestGenerateMcporterConfig_SkipsInvalidEntries(t *testing.T) {
 	g := NewGenerator(Config{})
 	data, err := g.GenerateMcporterConfig("key", []v1beta1.MCPServer{

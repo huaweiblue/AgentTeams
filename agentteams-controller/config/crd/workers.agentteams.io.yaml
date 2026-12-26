@@ -358,6 +358,11 @@ spec:
                     Container runtime backend for this worker.
                     "pod" (default): standard Kubernetes Pod.
                     Only effective in incluster mode; ignored in embedded (Docker) mode.
+                knowledgeBaseIds:
+                  type: array
+                  description: "Extra WeKnora knowledge bases, within the team-provisioned tenant, that this agent may read in addition to its team knowledge base."
+                  items:
+                    type: string
                 labels:
                   type: object
                   additionalProperties:
@@ -554,6 +559,33 @@ spec:
                   type: string
                   format: date-time
                   description: "Runtime-reported timestamp of the last task finish."
+                knowledge:
+                  description: "Controller-owned WeKnora binding for this Worker. The MCP bearer token is stored in a Secret, never in status."
+                  type: object
+                  properties:
+                    endpointId:
+                      type: string
+                    endpointName:
+                      type: string
+                    knowledgeBaseId:
+                      type: string
+                    knowledgeBaseName:
+                      type: string
+                    mcpUrl:
+                      type: string
+                    message:
+                      type: string
+                    ready:
+                      type: boolean
+                    secretName:
+                      type: string
+                    team:
+                      type: string
+                    tenantId:
+                      type: integer
+                      format: int64
+                    tenantName:
+                      type: string
                 message:
                   type: string
                 exposedPorts:

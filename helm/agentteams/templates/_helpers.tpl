@@ -90,6 +90,10 @@ Shared runtime Secret name.
 {{- printf "%s-controller" (include "agentteams.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
+{{- define "agentteams.knowledgeProvisioner.fullname" -}}
+{{- printf "%s-knowledge-provisioner" (include "agentteams.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
 {{- define "agentteams.tuwunel.fullname" -}}
 {{- printf "%s-tuwunel" (include "agentteams.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}

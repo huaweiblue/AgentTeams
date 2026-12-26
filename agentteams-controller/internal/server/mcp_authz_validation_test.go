@@ -55,6 +55,55 @@ func TestValidateMCPAuthorization(t *testing.T) {
 	}
 }
 
+func TestValidateMCPApprovalsRejectsRuntimeHeaders(t *testing.T) {
+	err := validateMCPApprovals([]v1beta1.MCPServer{{
+		Name:    "weknora",
+		URL:     "http://weknora/mcp/endpoint",
+		Headers: map[string]string{"Authorization": "Bearer secret"},
+	}})
+	if err == nil || !strings.Contains(err.Error(), "weknora") || !strings.Contains(err.Error(), "runtime-only") {
+		t.Fatalf("error = %v, want a runtime-only header rejection naming the server", err)
+	}
+	if err := validateMCPApprovals([]v1beta1.MCPServer{{Name: "plain", URL: "http://gw/mcp"}}); err != nil {
+		t.Fatalf("plain server: %v", err)
+	}
+}
+
+func TestValidateKnowledgeBaseIDs(t *testing.T) {
+	valid := []string{"8297b145-2b03-4b4b-86a5-a0480f90bb9c", "KB_1.2:prod"}
+	if err := validateKnowledgeBaseIDs(valid); err != nil {
+		t.Fatalf("valid ids: %v", err)
+	}
+	for _, id := range []string{"", "has space", "a/b", "x\ny", strings.Repeat("a", 129)} {
+		if err := validateKnowledgeBaseIDs([]string{id}); err == nil {
+			t.Errorf("id %q was accepted", id)
+		}
+	}
+	tooMany := make([]string, maxKnowledgeBaseIDs+1)
+	for i := range tooMany {
+		tooMany[i] = strconv.Itoa(i)
+	}
+	if err := validateKnowledgeBaseIDs(tooMany); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Fatalf("too many ids: error = %v", err)
+	}
+}
+
+func TestNormalizeKnowledgeBaseIDs(t *testing.T) {
+	got := normalizeKnowledgeBaseIDs([]string{" a ", "", "b", "a", "c\t"})
+	want := []string{"a", "b", "c"}
+	if len(got) != len(want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	if normalizeKnowledgeBaseIDs(nil) != nil {
+		t.Fatal("nil input should stay nil")
+	}
+}
+
 func TestValidateMCPServersAuthz(t *testing.T) {
 	if err := validateMCPServersAuthz([]v1beta1.MCPServer{
 		{Name: "plain", URL: "http://gw/mcp"},

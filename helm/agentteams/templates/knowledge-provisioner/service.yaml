@@ -1,0 +1,19 @@
+{{- if .Values.knowledgeProvisioner.enabled }}
+{{- $comp := dict "root" . "component" "knowledge-provisioner" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "agentteams.knowledgeProvisioner.fullname" . }}
+  namespace: {{ include "agentteams.namespace" . }}
+  labels:
+    {{- include "agentteams.component.labels" $comp | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "agentteams.component.selectorLabels" $comp | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.knowledgeProvisioner.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

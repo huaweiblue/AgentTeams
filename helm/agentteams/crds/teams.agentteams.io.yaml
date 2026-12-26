@@ -202,6 +202,33 @@ spec:
                   type: integer
                 totalWorkers:
                   type: integer
+                knowledge:
+                  description: "Controller-owned WeKnora binding for this Team."
+                  type: object
+                  properties:
+                    endpointId:
+                      type: string
+                    endpointName:
+                      type: string
+                    knowledgeBaseId:
+                      type: string
+                    knowledgeBaseName:
+                      type: string
+                    mcpUrl:
+                      type: string
+                    message:
+                      type: string
+                    ready:
+                      type: boolean
+                    secretName:
+                      type: string
+                    team:
+                      type: string
+                    tenantId:
+                      type: integer
+                      format: int64
+                    tenantName:
+                      type: string
                 message:
                   type: string
                 members:

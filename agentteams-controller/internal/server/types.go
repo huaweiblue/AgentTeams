@@ -31,6 +31,7 @@ type CreateWorkerRequest struct {
 	Skills                       []string                           `json:"skills,omitempty"`
 	RemoteSkills                 []v1beta1.RemoteSkillSource        `json:"remoteSkills,omitempty"`
 	McpServers                   []v1beta1.MCPServer                `json:"mcpServers,omitempty"`
+	KnowledgeBaseIDs             []string                           `json:"knowledgeBaseIds,omitempty"`
 	Package                      string                             `json:"package,omitempty"`
 	Expose                       []v1beta1.ExposePort               `json:"expose,omitempty"`
 	ChannelPolicy                *v1beta1.ChannelPolicySpec         `json:"channelPolicy,omitempty"`
@@ -87,6 +88,7 @@ type UpdateWorkerRequest struct {
 	Skills                       []string                           `json:"skills,omitempty"`
 	RemoteSkills                 []v1beta1.RemoteSkillSource        `json:"remoteSkills,omitempty"`
 	McpServers                   []v1beta1.MCPServer                `json:"mcpServers,omitempty"`
+	KnowledgeBaseIDs             []string                           `json:"knowledgeBaseIds,omitempty"`
 	Package                      string                             `json:"package,omitempty"`
 	Expose                       []v1beta1.ExposePort               `json:"expose,omitempty"`
 	ChannelPolicy                *v1beta1.ChannelPolicySpec         `json:"channelPolicy,omitempty"`
@@ -147,6 +149,8 @@ type WorkerResponse struct {
 	Agents            string                     `json:"agents,omitempty"`
 	Skills            []string                   `json:"skills,omitempty"`
 	McpServers        []v1beta1.MCPServer        `json:"mcpServers,omitempty"`
+	KnowledgeBaseIDs  []string                   `json:"knowledgeBaseIds,omitempty"`
+	Knowledge         *v1beta1.KnowledgeStatus   `json:"knowledge,omitempty"`
 	Package           string                     `json:"package,omitempty"`
 	BackendRuntime    string                     `json:"backendRuntime,omitempty"`
 	ChannelPolicy     *v1beta1.ChannelPolicySpec `json:"channelPolicy,omitempty"`
@@ -528,6 +532,7 @@ type TeamResponse struct {
 	ReadyWorkers       int                          `json:"readyWorkers"`
 	TotalWorkers       int                          `json:"totalWorkers"`
 	Message            string                       `json:"message,omitempty"`
+	Knowledge          *v1beta1.KnowledgeStatus     `json:"knowledge,omitempty"`
 	WorkerNames        []string                     `json:"workerNames,omitempty"`
 	WorkerExposedPorts map[string][]ExposedPortInfo `json:"workerExposedPorts,omitempty"`
 

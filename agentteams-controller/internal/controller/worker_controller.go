@@ -15,6 +15,7 @@ import (
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/auth"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/backend"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/gateway"
+	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/knowledge"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/metrics"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/service"
 	corev1 "k8s.io/api/core/v1"
@@ -61,6 +62,7 @@ type WorkerReconciler struct {
 	MigrateWorkspacePrompts bool
 
 	Provisioner                 service.WorkerProvisioner
+	KnowledgeProvisioner        knowledge.Provisioner
 	Deployer                    service.WorkerDeployer
 	Backend                     *backend.Registry
 	EnvBuilder                  service.WorkerEnvBuilderI
@@ -305,6 +307,9 @@ func (r *WorkerReconciler) reconcileNormal(ctx context.Context, w *v1beta1.Worke
 		}
 	} else {
 		mctx.TeamName = ""
+		if err := cleanupWorkerKnowledge(ctx, r.Client, r.KnowledgeProvisioner, w); err != nil {
+			log.FromContext(ctx).Error(err, "cleanup worker knowledge binding (non-fatal)", "worker", w.Name)
+		}
 	}
 	skillsCanReload := workerCanApplySkillUpdate(w.Status, skillBaseHash)
 	mctx.SpecChanged = w.Status.SpecHash != "" && w.Status.SpecHash != mctx.AppliedSpecHash && !skillsCanReload
@@ -332,6 +337,17 @@ func (r *WorkerReconciler) reconcileNormal(ctx context.Context, w *v1beta1.Worke
 		mctx.ModelProviderInfo = info
 	}
 	configContext := mctx
+	if inTeam && r.KnowledgeProvisioner != nil {
+		server, knowledgeErr := reconcileWorkerKnowledge(ctx, r.Client, r.KnowledgeProvisioner, w, mctx.TeamName)
+		if knowledgeErr != nil {
+			// Knowledge access is an additive capability. Keep the Worker
+			// running when WeKnora is temporarily unavailable; the periodic
+			// reconcile retries and TeamReconciler observes the status change.
+			logger.Error(knowledgeErr, "worker knowledge provisioning failed (non-fatal)", "worker", w.Name, "team", mctx.TeamName)
+		} else if server != nil {
+			configContext.Spec = withKnowledgeMCPServer(configContext.Spec, server)
+		}
+	}
 	if !inTeam {
 		grants, err := humanWorkerGrants(ctx, r.Client, w.Namespace)
 		if err != nil {
@@ -708,6 +724,9 @@ func (r *WorkerReconciler) reconcileDelete(ctx context.Context, w *v1beta1.Worke
 	mctx := r.workerMemberContextWithSpec(w, effectiveSpec, resourceSpec, updateStrategy, nil)
 
 	_ = ReconcileMemberDelete(ctx, deps, mctx)
+	if err := cleanupWorkerKnowledge(ctx, r.Client, r.KnowledgeProvisioner, w); err != nil {
+		return reconcile.Result{}, err
+	}
 	if rev := w.Spec.SecureEnvRevision; rev != "" {
 		secret, err := secureenv.Read(ctx, r.Client, w.Namespace, w.Name, w.UID, rev)
 		if client.IgnoreNotFound(err) != nil {

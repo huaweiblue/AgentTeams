@@ -13,6 +13,7 @@ import (
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/backend"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/controller/humanidentity"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/gateway"
+	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/knowledge"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/metrics"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/observability"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/service"
@@ -40,10 +41,11 @@ const (
 type TeamReconciler struct {
 	client.Client
 
-	Provisioner         service.WorkerProvisioner
-	Deployer            service.WorkerDeployer
-	ManagerConfig       *service.ManagerConfigStore // nil in incluster mode
-	ObservabilityReader client.Reader
+	Provisioner          service.WorkerProvisioner
+	KnowledgeProvisioner knowledge.Provisioner
+	Deployer             service.WorkerDeployer
+	ManagerConfig        *service.ManagerConfigStore // nil in incluster mode
+	ObservabilityReader  client.Reader
 
 	// DefaultRuntime is forwarded into MemberDeps.DefaultRuntime for every
 	// team member this reconciler converges. Sourced from
@@ -354,6 +356,34 @@ func (r *TeamReconciler) reconcileTeam(ctx context.Context, t *v1beta1.Team, pat
 	t.Status.LeaderDMRoomID = rooms.LeaderDMRoomID
 	t.Status.AssistantRecipient = service.TeamAssistantRecipient(adminActor.MatrixUserID, adminActor.HumanUID)
 	r.syncTeamRoomHumanStatuses(ctx, t.Namespace, t.Name, rooms.TeamRoomID, derivedTeam.Spec.HumanMembers)
+
+	if r.KnowledgeProvisioner != nil {
+		knowledgeResp, knowledgeErr := r.KnowledgeProvisioner.EnsureTeam(ctx, teamRuntimeName)
+		if knowledgeErr != nil {
+			logger.Error(knowledgeErr, "team knowledge provisioning failed (non-fatal)", "team", teamRuntimeName)
+			msg := strings.TrimSpace(knowledgeErr.Error())
+			if len(msg) > 512 {
+				msg = msg[:512]
+			}
+			ks := &v1beta1.KnowledgeStatus{}
+			if t.Status.Knowledge != nil {
+				*ks = *t.Status.Knowledge
+			}
+			ks.Team = teamRuntimeName
+			ks.Ready = false
+			ks.Message = msg
+			t.Status.Knowledge = ks
+		} else if knowledgeResp != nil {
+			t.Status.Knowledge = &v1beta1.KnowledgeStatus{
+				Team:              teamRuntimeName,
+				TenantID:          knowledgeResp.TenantID,
+				TenantName:        knowledgeResp.TenantName,
+				KnowledgeBaseID:   knowledgeResp.KnowledgeBaseID,
+				KnowledgeBaseName: knowledgeResp.KnowledgeBaseName,
+				Ready:             true,
+			}
+		}
+	}
 
 	if err := r.Deployer.EnsureTeamStorage(ctx, teamRuntimeName); err != nil {
 		logger.Error(err, "team shared storage init failed (non-fatal)", "name", t.Name, "teamName", teamRuntimeName)
@@ -718,6 +748,14 @@ func (r *TeamReconciler) deployTeamRuntimeConfigs(
 			spec.ChannelPolicy = mergeChannelPolicy(t.Spec.ChannelPolicy, member.worker.Spec.ChannelPolicy)
 		}
 		spec = withHumanWorkerGrants(spec, member.humanMatrixIDs)
+		if r.KnowledgeProvisioner != nil {
+			server, knowledgeErr := knowledgeMCPServerForWorker(ctx, r.Client, &member.worker)
+			if knowledgeErr != nil {
+				log.FromContext(ctx).Error(knowledgeErr, "resolve worker knowledge MCP failed (non-fatal)", "worker", member.runtimeName)
+			} else if server != nil {
+				spec = withKnowledgeMCPServer(spec, server)
+			}
+		}
 		req := service.MemberRuntimeConfigDeployRequest{
 			Name:              member.ref.Name,
 			RuntimeName:       member.runtimeName,
@@ -1526,7 +1564,8 @@ func workerStatusChangePredicate() predicate.Predicate {
 				oldW.Status.MatrixUserID != newW.Status.MatrixUserID ||
 				oldW.Status.RoomID != newW.Status.RoomID ||
 				oldW.Status.AgentStatus != newW.Status.AgentStatus ||
-				oldW.Status.LastFinishAt != newW.Status.LastFinishAt
+				oldW.Status.LastFinishAt != newW.Status.LastFinishAt ||
+				knowledgeStatusChanged(oldW.Status.Knowledge, newW.Status.Knowledge)
 		},
 		DeleteFunc: func(e event.DeleteEvent) bool {
 			return true

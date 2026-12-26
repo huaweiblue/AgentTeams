@@ -280,6 +280,36 @@ controller:
     activeDeadlineSeconds: 1500 # hard ceiling: 4 groups × timeoutSeconds + headroom
     resources: {}               # override if your cluster has tight quotas
 
+# WeKnora knowledge provisioning. The provisioner turns each Team into a
+# WeKnora tenant + team knowledge base and each Worker into a scoped MCP
+# endpoint. Disabled by default; enable only with a reachable WeKnora and a
+# platform API key Secret.
+knowledgeProvisioner:
+  enabled: false
+  replicaCount: 1
+  image:
+    repository: ""             # defaults to controller.image.repository
+    tag: ""                    # defaults to controller.image.tag / global tag
+    pullPolicy: IfNotPresent
+  # Secret with keys: base-url, api-key, models.json, token. The token is also
+  # consumed by the controller to call the provisioner.
+  secretName: agentteams-weknora-provisioner
+  service:
+    port: 8090
+  publicBaseURL: ""            # e.g. http://app.weknora.svc.cluster.local:8080
+  tenantPrefix: "agentteams-"
+  kbNameSuffix: "knowledge"
+  endpointPrefix: "agentteams-"
+  mcpTools: ""                 # comma-separated; empty = read-only defaults
+  mcpRateLimit: 60
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
 # ── Manager Agent (CRD-driven) ────────────────────────────────────────────
 # When enabled, the controller creates a Manager CR at startup. The
 # ManagerReconciler then provisions the Matrix account, Gateway consumer,

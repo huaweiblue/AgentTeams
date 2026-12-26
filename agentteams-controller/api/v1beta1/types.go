@@ -126,6 +126,10 @@ type MCPServer struct {
 	Name      string            `json:"name"`
 	URL       string            `json:"url"`
 	Transport string            `json:"transport,omitempty"`
+	// Headers are runtime-only credentials injected by the controller from a
+	// managed Secret. They are excluded from the CRD schema and are never
+	// persisted in a Worker or Team spec.
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 // MCPApprovals controls native tool calls on this agent's MCP binding.
@@ -251,29 +255,33 @@ type WorkerSpec struct {
 	// float); invalid values are skipped with a log, never breaking the
 	// container. All eight default to empty = "do not set the env" (the
 	// QwenPaw registry default then applies: 3/1/10/10/600/5/1/300).
-	LlmMaxRetries      string                     `json:"llmMaxRetries,omitempty"`
-	LlmBackoffBase     string                     `json:"llmBackoffBase,omitempty"`
-	LlmBackoffCap      string                     `json:"llmBackoffCap,omitempty"`
-	LlmMaxConcurrent   string                     `json:"llmMaxConcurrent,omitempty"`
-	LlmMaxQpm          string                     `json:"llmMaxQpm,omitempty"`
-	LlmRateLimitPause  string                     `json:"llmRateLimitPause,omitempty"`
-	LlmRateLimitJitter string                     `json:"llmRateLimitJitter,omitempty"`
-	LlmAcquireTimeout  string                     `json:"llmAcquireTimeout,omitempty"`
-	Runtime            string                     `json:"runtime,omitempty"`    // openclaw | copaw | hermes | qwenpaw | deepseek-harness | codex | opencode | qoder | claudecode (default: codex)
-	Image              string                     `json:"image,omitempty"`      // custom Docker image
-	WorkerName         string                     `json:"workerName,omitempty"` // business/runtime identity (Matrix localpart, OSS path key)
-	Identity           string                     `json:"identity,omitempty"`
-	Soul               string                     `json:"soul,omitempty"`
-	Agents             string                     `json:"agents,omitempty"`
-	Skills             []string                   `json:"skills,omitempty"`       // built-in skills only
-	RemoteSkills       []RemoteSkillSource        `json:"remoteSkills,omitempty"` // remote skills from source registries
-	McpServers         []MCPServer                `json:"mcpServers,omitempty"`
-	Package            string                     `json:"package,omitempty"` // file://, http(s)://, or nacos://[user:pass@]host:port/...; optional ?authType=nacos|sts-agentteams|none
-	Expose             []ExposePort               `json:"expose,omitempty"`  // ports to expose via Higress gateway
-	ChannelPolicy      *ChannelPolicySpec         `json:"channelPolicy,omitempty"`
-	Channels           *ChannelsSpec              `json:"channels,omitempty"`
-	Resources          *AgentResourceRequirements `json:"resources,omitempty"`
-	IdleTimeout        string                     `json:"idleTimeout,omitempty"`
+	LlmMaxRetries      string              `json:"llmMaxRetries,omitempty"`
+	LlmBackoffBase     string              `json:"llmBackoffBase,omitempty"`
+	LlmBackoffCap      string              `json:"llmBackoffCap,omitempty"`
+	LlmMaxConcurrent   string              `json:"llmMaxConcurrent,omitempty"`
+	LlmMaxQpm          string              `json:"llmMaxQpm,omitempty"`
+	LlmRateLimitPause  string              `json:"llmRateLimitPause,omitempty"`
+	LlmRateLimitJitter string              `json:"llmRateLimitJitter,omitempty"`
+	LlmAcquireTimeout  string              `json:"llmAcquireTimeout,omitempty"`
+	Runtime            string              `json:"runtime,omitempty"`    // openclaw | copaw | hermes | qwenpaw | deepseek-harness | codex | opencode | qoder | claudecode (default: codex)
+	Image              string              `json:"image,omitempty"`      // custom Docker image
+	WorkerName         string              `json:"workerName,omitempty"` // business/runtime identity (Matrix localpart, OSS path key)
+	Identity           string              `json:"identity,omitempty"`
+	Soul               string              `json:"soul,omitempty"`
+	Agents             string              `json:"agents,omitempty"`
+	Skills             []string            `json:"skills,omitempty"`       // built-in skills only
+	RemoteSkills       []RemoteSkillSource `json:"remoteSkills,omitempty"` // remote skills from source registries
+	McpServers         []MCPServer         `json:"mcpServers,omitempty"`
+	// KnowledgeBaseIDs lists extra WeKnora knowledge bases within the team
+	// tenant that this agent may read in addition to the team knowledge base.
+	// The provisioner verifies that each id belongs to the team tenant.
+	KnowledgeBaseIDs []string                   `json:"knowledgeBaseIds,omitempty"`
+	Package          string                     `json:"package,omitempty"` // file://, http(s)://, or nacos://[user:pass@]host:port/...; optional ?authType=nacos|sts-agentteams|none
+	Expose           []ExposePort               `json:"expose,omitempty"`  // ports to expose via Higress gateway
+	ChannelPolicy    *ChannelPolicySpec         `json:"channelPolicy,omitempty"`
+	Channels         *ChannelsSpec              `json:"channels,omitempty"`
+	Resources        *AgentResourceRequirements `json:"resources,omitempty"`
+	IdleTimeout      string                     `json:"idleTimeout,omitempty"`
 
 	// ContainerManaged indicates whether the controller should manage
 	// container lifecycle for this worker. When false, container
@@ -512,6 +520,27 @@ type WorkerStatus struct {
 	// DeployMode records where the current backend resource was actually
 	// provisioned.
 	DeployMode string `json:"deployMode,omitempty"`
+
+	// Knowledge is the controller-owned WeKnora binding for this Worker.
+	// The MCP bearer token lives in a Secret, never in this status.
+	Knowledge *KnowledgeStatus `json:"knowledge,omitempty"`
+}
+
+// KnowledgeStatus is controller-owned status for a team or worker WeKnora
+// binding. Secrets (MCP endpoint tokens) never appear here; they live in the
+// Secret named by SecretName and are only projected into runtime config.
+type KnowledgeStatus struct {
+	Team              string `json:"team,omitempty"`
+	TenantID          int64  `json:"tenantId,omitempty"`
+	TenantName        string `json:"tenantName,omitempty"`
+	KnowledgeBaseID   string `json:"knowledgeBaseId,omitempty"`
+	KnowledgeBaseName string `json:"knowledgeBaseName,omitempty"`
+	EndpointID        string `json:"endpointId,omitempty"`
+	EndpointName      string `json:"endpointName,omitempty"`
+	MCPURL            string `json:"mcpUrl,omitempty"`
+	SecretName        string `json:"secretName,omitempty"`
+	Ready             bool   `json:"ready,omitempty"`
+	Message           string `json:"message,omitempty"`
 }
 
 // ExposedPortStatus records a port that has been exposed via Higress.
@@ -666,6 +695,8 @@ type TeamStatus struct {
 	ReadyWorkers       int    `json:"readyWorkers,omitempty"`
 	TotalWorkers       int    `json:"totalWorkers,omitempty"`
 	Message            string `json:"message,omitempty"`
+	// Knowledge is the controller-owned Team knowledge base binding.
+	Knowledge *KnowledgeStatus `json:"knowledge,omitempty"`
 	// Members carries per-member state (one entry per leader + worker).
 	// TeamReconciler sorts the slice by Name for stable status patches and
 	// deterministic test assertions.

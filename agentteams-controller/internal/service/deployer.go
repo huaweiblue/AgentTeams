@@ -19,6 +19,7 @@ import (
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/backend"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/credprovider"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/executor"
+	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/knowledge"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/observability"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/oss"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/skillscan"
@@ -648,6 +649,12 @@ func mergeMcporterConfigPreservingExternal(existingJSON, desiredJSON []byte) ([]
 	merged := rawMcporterConfig{MCPServers: map[string]json.RawMessage{}}
 	for name, server := range existing.MCPServers {
 		if _, managed := desired.MCPServers[name]; managed {
+			continue
+		}
+		// The WeKnora server is projected from controller-owned knowledge
+		// state, not from the user's Worker spec. Drop a stale entry when the
+		// agent leaves its team or its knowledge binding disappears.
+		if name == knowledge.MCPServerName {
 			continue
 		}
 		if mcporterServerBelongsToGateway(server, currentGatewayOrigins) {

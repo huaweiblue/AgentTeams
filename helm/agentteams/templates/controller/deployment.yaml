@@ -47,6 +47,15 @@ spec:
               value: {{ ternary .Values.controller.metrics.bindAddress "0" .Values.controller.metrics.enabled | quote }}
             - name: AGENTTEAMS_CONTROLLER_URL
               value: {{ include "agentteams.controller.internalURL" . | quote }}
+            {{- if .Values.knowledgeProvisioner.enabled }}
+            - name: AGENTTEAMS_KNOWLEDGE_PROVISIONER_URL
+              value: {{ printf "http://%s:%v" (include "agentteams.knowledgeProvisioner.fullname" .) .Values.knowledgeProvisioner.service.port | quote }}
+            - name: AGENTTEAMS_KNOWLEDGE_PROVISIONER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.knowledgeProvisioner.secretName }}
+                  key: token
+            {{- end }}
             {{- if .Values.unifiedEntry.enabled }}
             - name: AGENTTEAMS_UNIFIED_ENTRY_ENABLED
               value: "true"

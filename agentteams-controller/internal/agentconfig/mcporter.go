@@ -56,10 +56,23 @@ func (g *Generator) GenerateMcporterConfig(gatewayKey string, mcpServers []v1bet
 			"url":       url,
 			"transport": transport,
 		}
-		if g.IsTrustedMCPHost(url) {
-			entry["headers"] = map[string]string{
-				"Authorization": "Bearer " + gatewayKey,
+		headers := make(map[string]string)
+		if g.IsTrustedMCPHost(url) && strings.TrimSpace(gatewayKey) != "" {
+			headers["Authorization"] = "Bearer " + gatewayKey
+		}
+		for key, value := range s.Headers {
+			if strings.TrimSpace(key) == "" || value == "" {
+				continue
 			}
+			// The AI gateway credential always wins for its own routes; other
+			// headers are passed through to direct (non-gateway) MCP servers.
+			if _, reserved := headers[key]; reserved && g.IsTrustedMCPHost(url) {
+				continue
+			}
+			headers[key] = value
+		}
+		if len(headers) > 0 {
+			entry["headers"] = headers
 		}
 		servers[name] = entry
 	}

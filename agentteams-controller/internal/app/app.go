@@ -27,6 +27,7 @@ import (
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/executor"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/gateway"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/initializer"
+	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/knowledge"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/matrix"
 	agentteamsmetrics "github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/metrics"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/oss"
@@ -732,6 +733,7 @@ func (a *App) initReconcilers(_ context.Context) error {
 		Client:                      a.mgr.GetClient(),
 		ObservabilityReader:         a.mgr.GetAPIReader(),
 		Provisioner:                 a.provisioner,
+		KnowledgeProvisioner:        a.knowledgeProvisioner(),
 		Deployer:                    a.deployer,
 		Backend:                     a.registry,
 		EnvBuilder:                  a.envBuilder,
@@ -755,14 +757,15 @@ func (a *App) initReconcilers(_ context.Context) error {
 	}
 
 	if _, err := (&controller.TeamReconciler{
-		Client:              a.mgr.GetClient(),
-		ObservabilityReader: a.mgr.GetAPIReader(),
-		Provisioner:         a.provisioner,
-		Deployer:            a.deployer,
-		ManagerConfig:       a.managerConfig,
-		DefaultRuntime:      a.cfg.DefaultWorkerRuntime,
-		GatewayClient:       a.gateway,
-		SystemAdminUser:     a.cfg.MatrixAdminUser,
+		Client:               a.mgr.GetClient(),
+		ObservabilityReader:  a.mgr.GetAPIReader(),
+		Provisioner:          a.provisioner,
+		KnowledgeProvisioner: a.knowledgeProvisioner(),
+		Deployer:             a.deployer,
+		ManagerConfig:        a.managerConfig,
+		DefaultRuntime:       a.cfg.DefaultWorkerRuntime,
+		GatewayClient:        a.gateway,
+		SystemAdminUser:      a.cfg.MatrixAdminUser,
 	}).SetupWithManager(a.mgr); err != nil {
 		return fmt.Errorf("setup TeamReconciler: %w", err)
 	}
@@ -1023,6 +1026,13 @@ const adminCLITokenPath = "/var/run/agentteams/cli-token"
 // controller is still fully functional, only the in-container CLI sugar is
 // degraded (operator can still hit the HTTP API directly with their own
 // SA token, or re-run after a controller restart).
+func (a *App) knowledgeProvisioner() knowledge.Provisioner {
+	if strings.TrimSpace(a.cfg.KnowledgeProvisionerURL) == "" {
+		return nil
+	}
+	return knowledge.NewClient(a.cfg.KnowledgeProvisionerURL, a.cfg.KnowledgeProvisionerToken)
+}
+
 func bootstrapAdminCLIToken(ctx context.Context, prov *service.Provisioner) error {
 	if prov == nil {
 		return nil

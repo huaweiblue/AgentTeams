@@ -228,6 +228,7 @@ func (h *ResourceHandler) CreateWorker(w http.ResponseWriter, r *http.Request) {
 			Skills:                       req.Skills,
 			ApprovalMode:                 req.ApprovalMode,
 			McpServers:                   req.McpServers,
+			KnowledgeBaseIDs:             normalizeKnowledgeBaseIDs(req.KnowledgeBaseIDs),
 			Package:                      req.Package,
 			Expose:                       req.Expose,
 			ChannelPolicy:                req.ChannelPolicy,
@@ -263,6 +264,10 @@ func (h *ResourceHandler) CreateWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := validateMCPServersAuthz(worker.Spec.McpServers); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validateKnowledgeBaseIDs(worker.Spec.KnowledgeBaseIDs); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -750,6 +755,9 @@ func (h *ResourceHandler) UpdateWorker(w http.ResponseWriter, r *http.Request) {
 		if req.McpServers != nil {
 			worker.Spec.McpServers = req.McpServers
 		}
+		if req.KnowledgeBaseIDs != nil {
+			worker.Spec.KnowledgeBaseIDs = normalizeKnowledgeBaseIDs(req.KnowledgeBaseIDs)
+		}
 		if req.Package != "" {
 			worker.Spec.Package = req.Package
 		}
@@ -792,6 +800,10 @@ func (h *ResourceHandler) UpdateWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := validateMCPServersAuthz(worker.Spec.McpServers); err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := validateKnowledgeBaseIDs(worker.Spec.KnowledgeBaseIDs); err != nil {
 			httputil.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -2099,6 +2111,8 @@ func workerToResponse(w *v1beta1.Worker) WorkerResponse {
 		Skills:                       w.Spec.Skills,
 		ApprovalMode:                 w.Spec.ApprovalMode,
 		McpServers:                   w.Spec.McpServers,
+		KnowledgeBaseIDs:             w.Spec.KnowledgeBaseIDs,
+		Knowledge:                    w.Status.Knowledge,
 		Package:                      w.Spec.Package,
 		BackendRuntime:               w.Spec.GetBackendRuntime(),
 		ContainerManaged:             w.Spec.DesiredContainerMan(),
@@ -2208,6 +2222,7 @@ func teamToResponse(t *v1beta1.Team) TeamResponse {
 		ReadyWorkers:                 t.Status.ReadyWorkers,
 		TotalWorkers:                 t.Status.TotalWorkers,
 		Message:                      t.Status.Message,
+		Knowledge:                    t.Status.Knowledge,
 		SubagentModel:                t.Spec.SubagentModel,
 		LlmStreamFirstContentTimeout: t.Spec.LlmStreamFirstContentTimeout,
 		LlmStreamIdleTimeout:         t.Spec.LlmStreamIdleTimeout,
@@ -2468,9 +2483,16 @@ func (h *ResourceHandler) checkScopedWorkerUpdate(ctx context.Context, caller *a
 	if req.State != nil {
 		forbidden = append(forbidden, "state")
 	}
+	// knowledgeBaseIds binds the worker to WeKnora knowledge bases. The
+	// provisioner verifies tenant ownership, but selecting KBs is an operator
+	// decision for now; scoped callers keep the existing skills/mcpServers
+	// write surface.
+	if req.KnowledgeBaseIDs != nil {
+		forbidden = append(forbidden, "knowledgeBaseIds")
+	}
 	if len(forbidden) > 0 {
 		return http.StatusBadRequest,
-			"L2 humans and team leaders may only update the skills and mcpServers fields; model slots follow the caller's model grants (PR-B1); remoteSkills requires the external_sources capability; not allowed: " + strings.Join(forbidden, ", ")
+			"L2 humans and team leaders may only update the skills and mcpServers fields; knowledgeBaseIds is operator-managed; model slots follow the caller's model grants (PR-B1); remoteSkills requires the external_sources capability; not allowed: " + strings.Join(forbidden, ", ")
 	}
 	// PR-B1 §2.3: an L2 human's model-slot write is grant-gated, with
 	// same-value writes always allowed ("lock ≠ unavailable").
@@ -2601,8 +2623,62 @@ func writeK8sError(w http.ResponseWriter, op string, err error) {
 	}
 }
 
+// maxKnowledgeBaseIDs bounds the number of external WeKnora knowledge bases an
+// agent may attach. Every entry becomes a KB in a per-agent MCP endpoint, and
+// WeKnora rejects MCP endpoint creation with an unbounded list.
+const maxKnowledgeBaseIDs = 20
+
+// normalizeKnowledgeBaseIDs trims and deduplicates the IDs while preserving
+// their order. Empty entries are dropped; callers validate the result.
+func normalizeKnowledgeBaseIDs(ids []string) []string {
+	if ids == nil {
+		return nil
+	}
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func validateKnowledgeBaseIDs(ids []string) error {
+	if len(ids) > maxKnowledgeBaseIDs {
+		return fmt.Errorf("knowledgeBaseIds supports at most %d entries", maxKnowledgeBaseIDs)
+	}
+	for _, id := range ids {
+		if len(id) > 128 {
+			return fmt.Errorf("knowledge base id is longer than 128 characters")
+		}
+		if !knowledgeBaseIDPattern.MatchString(id) {
+			return fmt.Errorf("knowledge base id %q contains unsupported characters", id)
+		}
+	}
+	return nil
+}
+
+// knowledgeBaseIDPattern keeps KB IDs URL/path safe. WeKnora IDs are UUIDs,
+// but the pattern stays permissive enough for future ID formats.
+var knowledgeBaseIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
+
 func validateMCPApprovals(servers []v1beta1.MCPServer) error {
 	for _, server := range servers {
+		// Headers may contain bearer credentials resolved by the controller.
+		// They are a runtime-only projection, never client-writable input.
+		if len(server.Headers) > 0 {
+			return fmt.Errorf("MCP %s headers are runtime-only and cannot be set by clients", server.Name)
+		}
 		p := server.Approvals
 		if p == nil {
 			continue

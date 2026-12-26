@@ -1,0 +1,94 @@
+{{- if .Values.knowledgeProvisioner.enabled }}
+{{- $comp := dict "root" . "component" "knowledge-provisioner" }}
+{{- $pTag := .Values.knowledgeProvisioner.image.tag | default .Values.controller.image.tag }}
+{{- $tag := include "agentteams.imageTag" (dict "tag" $pTag "global" .Values.global "root" $) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "agentteams.knowledgeProvisioner.fullname" . }}
+  namespace: {{ include "agentteams.namespace" . }}
+  labels:
+    {{- include "agentteams.component.labels" $comp | nindent 4 }}
+spec:
+  replicas: {{ .Values.knowledgeProvisioner.replicaCount | default 1 }}
+  selector:
+    matchLabels:
+      {{- include "agentteams.component.selectorLabels" $comp | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "agentteams.component.selectorLabels" $comp | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: knowledge-provisioner
+          image: "{{ default .Values.controller.image.repository .Values.knowledgeProvisioner.image.repository }}:{{ $tag }}"
+          imagePullPolicy: {{ .Values.knowledgeProvisioner.image.pullPolicy | default "IfNotPresent" }}
+          command: ["/usr/local/bin/agentteams-knowledge-provisioner"]
+          ports:
+            - name: http
+              containerPort: 8090
+              protocol: TCP
+          env:
+            - name: KNOWLEDGE_PROVISIONER_LISTEN_ADDR
+              value: ":8090"
+            - name: WEKNORA_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.knowledgeProvisioner.secretName }}
+                  key: base-url
+            - name: WEKNORA_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.knowledgeProvisioner.secretName }}
+                  key: api-key
+            - name: AGENTTEAMS_KNOWLEDGE_PROVISIONER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.knowledgeProvisioner.secretName }}
+                  key: token
+            - name: WEKNORA_MODELS_FILE
+              value: /etc/agentteams/models.json
+            - name: WEKNORA_PUBLIC_BASE_URL
+              value: {{ required "knowledgeProvisioner.publicBaseURL is required when knowledgeProvisioner is enabled" .Values.knowledgeProvisioner.publicBaseURL | quote }}
+            - name: WEKNORA_TENANT_PREFIX
+              value: {{ .Values.knowledgeProvisioner.tenantPrefix | quote }}
+            - name: WEKNORA_KB_NAME_SUFFIX
+              value: {{ .Values.knowledgeProvisioner.kbNameSuffix | quote }}
+            - name: WEKNORA_AGENT_ENDPOINT_PREFIX
+              value: {{ .Values.knowledgeProvisioner.endpointPrefix | quote }}
+            - name: WEKNORA_MCP_RATE_LIMIT
+              value: {{ .Values.knowledgeProvisioner.mcpRateLimit | default 60 | quote }}
+            {{- with .Values.knowledgeProvisioner.mcpTools }}
+            - name: WEKNORA_MCP_TOOLS
+              value: {{ . | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: models
+              mountPath: /etc/agentteams
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.knowledgeProvisioner.resources | nindent 12 }}
+      volumes:
+        - name: models
+          secret:
+            secretName: {{ .Values.knowledgeProvisioner.secretName }}
+            items:
+              - key: models.json
+                path: models.json
+{{- end }}

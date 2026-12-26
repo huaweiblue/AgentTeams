@@ -224,6 +224,12 @@ type Config struct {
 	MCPAuthzTargets         string
 	MCPAuthzIntervalSeconds int
 
+	// WeKnora knowledge provisioning control plane. Empty URL disables the
+	// per-team/per-agent knowledge integration; the token authenticates the
+	// controller to the provisioner service over the cluster network.
+	KnowledgeProvisionerURL   string
+	KnowledgeProvisionerToken string
+
 	// Pre-resolved worker environment defaults (passed to worker containers)
 	WorkerEnv WorkerEnvDefaults
 }
@@ -459,6 +465,9 @@ func LoadConfig() *Config {
 
 		MCPAuthzTargets:         os.Getenv("AGENTTEAMS_MCP_AUTHZ_TARGETS"),
 		MCPAuthzIntervalSeconds: mcpAuthzIntervalSeconds(envOrDefaultInt("AGENTTEAMS_MCP_AUTHZ_INTERVAL_SECONDS", 60)),
+
+		KnowledgeProvisionerURL:   strings.TrimRight(os.Getenv("AGENTTEAMS_KNOWLEDGE_PROVISIONER_URL"), "/"),
+		KnowledgeProvisionerToken: os.Getenv("AGENTTEAMS_KNOWLEDGE_PROVISIONER_TOKEN"),
 
 		WorkerEnv: WorkerEnvDefaults{
 			MatrixDomain:         envOrDefault("AGENTTEAMS_MATRIX_DOMAIN", "matrix-local.agentteams.io:8080"),
