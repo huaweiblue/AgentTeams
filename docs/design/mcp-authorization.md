@@ -168,7 +168,7 @@ mode, with a policy Secret for `mcp-ops-ro`. Verified in the cluster:
   `backend tools/list failed`, so the tag is not usable as it is. The temporary route and plugin were
   removed and the gateway configuration was compared with its backup.
 
-Until the header arrives, every decision is logged as `no_consumer`, so the mode must stay `audit`:
+Until the header arrived, every decision was logged as `no_consumer`, and the mode had to stay `audit`:
 in `enforce` mode with `MCP_AUTHZ_UNKNOWN=deny` every call would be denied, and with
 `MCP_AUTHZ_UNKNOWN=allow` no call would be checked.
 
@@ -180,7 +180,77 @@ Options to carry the identity:
 | B. Wait for the next upstream plugin release | None now | Same result, unknown date |
 | C. One route per agent, each with its key-auth allow list and the plugin's `serverTools` filter | Route and console work | Coarse per-route tool filter on 2.0.3, no server-side policy |
 
-Option A is recommended. Section 8 adds it as a precondition for enforcement.
+Option A was carried out in a reduced form, because the CI tag failed as described above. Section 6.2
+records the result.
+
+### 6.2 Stage 1 result (2026-12-26): the identity header on the pilot route
+
+- **Plugin build.** The plugin was built from tag `2.0.3` (commit `22975c83`) with only the fix commit
+  `3212ed7` cherry-picked, so the deployed code is the released 2.0.3 plus that one change. The two
+  README conflicts of the cherry-pick were dropped.
+- **Image.** `harbor2.huawei.blue/aidd/components/higress-mcp-server:2.0.3-headerfix.1-c54d2e19f0e9`
+  (manifest `sha256:24a3dd09b8f5b7d9e60347f7c8e7fe633930f79ee283896b2e39fdb6daf935c8`). The tag carries
+  the SHA-256 prefix of `plugin.wasm` because digest pinning does not work on this gateway: the wasm
+  runtime compares the digest in an `oci://…@sha256:…` URL with the module bytes rather than with the
+  manifest, so the fetch fails with `does not match`. With `FAIL_OPEN` the route then runs without the
+  plugin until the URL is corrected.
+- **Deployment.** A second WasmPlugin, `mcp-server-headerfix.internal`, holds the ops-ro server
+  configuration copied from the managed plugin and a match rule for Ingress
+  `mcp-server-mcp-ops-ro.internal` only. The rule for that Ingress was removed from the managed
+  `mcp-server.internal`, which stays on 2.0.3 for the other ten routes.
+- **Verified on the production route, audit mode:**
+
+| Check | Result |
+|---|---|
+| `tools/call` with the `ops-engineer` key | 200; decision logged with consumer `worker-ops-engineer`, agent `ops-engineer` |
+| Same call with a client-supplied `x-mse-consumer: worker-ops-lead` header | The server still sees `worker-ops-engineer`; the gateway overwrites the header |
+| No key, a wrong key, a wrong 64-character key | 401 on `initialize` for all three |
+| A call the policy denies (`deny: ["ops_docs_list"]` for `worker-ops-engineer`) | Logged with `reason: deny` and `would_deny: true`; the call still returns 200 |
+| Wasm load errors on both gateway pods after the switch | None |
+| Another route on the managed plugin (`mcp-ops-wiki`) | Unchanged: `initialize` 200, `tools/list` 200 with 17 tools |
+
+Operational note: the managed plugin is written by the Higress console. Saving the `mcp-ops-ro` server
+in the console adds its rule back to `mcp-server.internal`, and the route then runs two `mcp-server`
+instances. When a managed release that contains the fix is installed, delete
+`mcp-server-headerfix.internal` and let the console manage the rule again.
+
+### 6.3 Controller rollout (2026-12-26)
+
+- **Source.** Fork `huaweiblue/AgentTeams`, branch `feat/mcp-authz`: this document and the controller
+  change. The server block and `mcp/authz.py` are archived in `huaweiblue/agentteams-ops`.
+- **Image.** `harbor2.huawei.blue/aidd/components/agentteams-controller:v1.3.1-mcp-authz.1`, built with
+  `agentteams-controller/Dockerfile.local-base`: the two Go binaries and the CRD manifests are built
+  from the branch and copied into the official `v1.3.1` image, because the build host cannot reach
+  `dl-cdn.alpinelinux.org` and `dl.k8s.io`, which the default Dockerfile needs.
+- **Deployment changes** (namespace `agentteams-system`, Deployment `agentteams-controller`):
+  image and pull secret `harbor2-robot`; env `AGENTTEAMS_MCP_AUTHZ_TARGETS=mcp-ops-ro=ops-mcp` and
+  `AGENTTEAMS_MCP_AUTHZ_INTERVAL_SECONDS=60`; Role and RoleBinding `agentteams-controller-mcp-authz`
+  in `ops-mcp` as in section 5.
+- **CRDs.** The `authz` property was added to the live Worker and Manager CRDs with a JSON patch. The
+  CRD files of the branch were not applied: the live Worker CRD carries a `spec.environmentRefs`
+  extension of this cluster that the fork does not have.
+- **Result.** The controller logs `MCP authz policy sync enabled` with one target. It rewrote
+  `ops-mcp/mcp-authz-mcp-ops-ro` with seven agents, the Workers that list `ops-ro`: `at-devops`,
+  `ops-engineer`, `ops-engineer-xhy`, `ops-lead`, `ops-lead-xhy`, `ops-verify`, `ops-verify-xhy`. Each
+  has `allow: ["*"]` because no Worker sets `authz` yet. The Manager CR lists no MCP server, so it has
+  no entry. The server loaded the file (`mcp_authz_policy_loaded`, `agents: 7`).
+- **Drift test.** A manual `deny` added to the Secret was replaced by the controller at its next sync,
+  and a call made while the drifted file was still mounted was logged with `would_deny: true` and
+  executed.
+
+Two properties of this rollout matter for later changes:
+
+- **A policy change takes up to about three minutes to reach the server**: up to 60 seconds until the
+  next sync, then the kubelet update of the mounted Secret, which took between 8 seconds and 2 minutes
+  in the tests. Revoking a tool for an agent is therefore not immediate.
+- **The Deployment carries the Helm release annotations** (`agentteams` in `agentteams-system`), so a
+  `helm upgrade` with unchanged values resets the image and removes the two variables. Set the chart
+  values for the image and `controller.mcpAuthz.targets` before the next Helm upgrade, or the rollout
+  is reverted.
+
+Rollback: `kubectl -n agentteams-system rollout undo deploy/agentteams-controller` restores the
+previous image. The `authz` field on the CRDs, the Role and the two variables have no effect without
+the new controller and can stay.
 
 ## 7. Follow-up: approval verified at the server
 
@@ -198,28 +268,31 @@ separately after this change is enforced.
 ## 8. Acceptance criteria
 
 1. Unit tests: wildcard matching, deny precedence, default deny outside an explicit allow list,
-   unknown caller handling.
+   unknown caller handling. Status: passed (`python mcp/test_authz.py`).
 2. Controller tests: Worker and Manager entries aggregate into the expected `policy.json`; an agent
    without `authz` yields `allow: ["*"]`; a deleted agent disappears; a service without a target is
-   skipped.
-3. Cluster, audit mode: a call by `worker-ops-lead` logs that consumer; a call that the policy
-   would deny logs `would_deny` and still executes. This criterion is blocked until the identity
-   header reaches the server (section 6.1); today every call logs `no_consumer`.
+   skipped. Status: passed (the `mcp_authz` Go tests of the controller).
+3. Cluster, audit mode: a call by a Worker key logs that consumer; a call that the policy
+   would deny logs `would_deny` and still executes. Status: passed on `mcp-ops-ro` (section 6.2).
 4. Cluster, enforce mode: the denied call returns an error and is not executed; allowed calls return
-   the same result as before. This criterion follows criterion 3.
+   the same result as before. Status: open; it follows approval point 3.
 
 ## 9. Human approval points
 
-1. This design (this issue).
-2. The controller rollout diff: image, RBAC, target list.
-3. The switch from audit to enforce, per service.
+1. This design (this issue). Approved on 2026-12-26.
+2. The controller rollout diff: image, RBAC, target list. Approved on 2026-12-26; rolled out as
+   recorded in section 6.3.
+3. The switch from audit to enforce, per service. Open.
 
 ## 10. Risks and rollback
 
 | Risk | Handling |
 |---|---|
-| The MCP route does not forward `X-Mse-Consumer` (plugin 2.0.3) | Keep `audit` mode until section 6.1 option A or B is in place; check `mcp_authz_decision` logs for a consumer that is not null before switching a service |
+| The MCP route does not forward `X-Mse-Consumer` (plugin 2.0.3) | Solved for `mcp-ops-ro` by the plugin build of section 6.2. A new route on the managed plugin has the old behaviour, so check `mcp_authz_decision` logs for a consumer that is not null before enforcing on it |
+| The Higress console re-adds the `mcp-ops-ro` rule to the managed plugin | Do not save that server in the console while `mcp-server-headerfix.internal` exists; check the rule list of `mcp-server.internal` after any console change |
 | `X-Mse-Consumer` is absent on a route (key-auth disabled) | The caller falls under `MCP_AUTHZ_UNKNOWN`; audit mode shows this before enforcement |
 | A wrong policy blocks an agent | `MCP_AUTHZ_MODE=audit` restores previous behaviour without redeploying the controller |
+| A revoked tool stays allowed for a few minutes | Sync interval plus Secret propagation, about 3 minutes at most (section 6.3); revoke the Worker's key when access must end immediately |
+| A Helm upgrade reverts the controller | Set the chart values for the image and `controller.mcpAuthz.targets` before the next `helm upgrade` (section 6.3) |
 | Policy Secret missing after a controller failure | The server keeps the last loaded policy and logs that the file is unchanged |
 | A workload calls the service directly, bypassing the gateway | It still needs the upstream token; `MCP_AUTHZ_UNKNOWN=deny` removes the remaining gap once no legitimate caller is unknown |
