@@ -257,6 +257,13 @@ controller:
     annotations: {}
   # Set AGENTTEAMS_VOICE_NAVIGATION_MODEL here to override credentials.defaultModel for voice navigation.
   env: {}
+  # MCP authorization policy sync. Each target names an MCP service and the
+  # namespace where the controller writes its policy Secret (mcp-authz-<service>,
+  # key policy.json), for example {service: mcp-ops-ro, namespace: ops-mcp}.
+  # An empty list disables the sync.
+  mcpAuthz:
+    targets: []
+    intervalSeconds: 60   # sync period in seconds; values below 5 are clamped to 5
   timezone: "Asia/Shanghai"
   uninstallHook:
     # When enabled, helm uninstall first runs a Job that deletes all

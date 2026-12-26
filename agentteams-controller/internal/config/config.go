@@ -218,6 +218,12 @@ type Config struct {
 	CMSWorkspace      string
 	CMSServiceName    string
 
+	// MCP tool authorization. MCPAuthzTargets lists the "service=namespace"
+	// pairs that receive a policy Secret; empty disables the sync.
+	// MCPAuthzIntervalSeconds is the delay between two syncs.
+	MCPAuthzTargets         string
+	MCPAuthzIntervalSeconds int
+
 	// Pre-resolved worker environment defaults (passed to worker containers)
 	WorkerEnv WorkerEnvDefaults
 }
@@ -450,6 +456,9 @@ func LoadConfig() *Config {
 		CMSProject:        os.Getenv("AGENTTEAMS_CMS_PROJECT"),
 		CMSWorkspace:      os.Getenv("AGENTTEAMS_CMS_WORKSPACE"),
 		CMSServiceName:    envOrDefault("AGENTTEAMS_CMS_SERVICE_NAME", "agentteams-manager"),
+
+		MCPAuthzTargets:         os.Getenv("AGENTTEAMS_MCP_AUTHZ_TARGETS"),
+		MCPAuthzIntervalSeconds: mcpAuthzIntervalSeconds(envOrDefaultInt("AGENTTEAMS_MCP_AUTHZ_INTERVAL_SECONDS", 60)),
 
 		WorkerEnv: WorkerEnvDefaults{
 			MatrixDomain:         envOrDefault("AGENTTEAMS_MATRIX_DOMAIN", "matrix-local.agentteams.io:8080"),
@@ -718,6 +727,16 @@ func envOrDefaultInt(key string, defaultVal int) int {
 func envBool(key string) bool {
 	v := os.Getenv(key)
 	return v == "1" || v == "true" || v == "True" || v == "TRUE"
+}
+
+// mcpAuthzIntervalSeconds keeps the MCP authz sync period at or above the
+// minimum the controller applies.
+func mcpAuthzIntervalSeconds(seconds int) int {
+	const minMCPAuthzIntervalSeconds = 5
+	if seconds < minMCPAuthzIntervalSeconds {
+		return minMCPAuthzIntervalSeconds
+	}
+	return seconds
 }
 
 func envBoolDefault(key string, defaultVal bool) bool {

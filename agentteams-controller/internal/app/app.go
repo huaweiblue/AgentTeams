@@ -298,6 +298,34 @@ func (a *App) Start(ctx context.Context) error {
 		)
 	})
 
+	// Keep the per-service MCP tool policies in sync with the Worker and
+	// Manager resources. Without targets nothing is written.
+	targets, err := service.ParseMCPAuthzTargets(a.cfg.MCPAuthzTargets)
+	switch {
+	case err != nil:
+		logger.Error(err, "invalid MCP authz targets, MCP authz policy sync is disabled")
+	case len(targets) == 0:
+	case a.k8sClient == nil:
+		logger.Error(fmt.Errorf("no Kubernetes client"), "MCP authz targets are configured but MCP authz policy sync is disabled")
+	default:
+		syncer := &service.MCPAuthzSyncer{
+			Reader:    a.mgr.GetClient(),
+			Secrets:   a.k8sClient,
+			Namespace: a.namespace,
+			Targets:   targets,
+			Interval:  time.Duration(a.cfg.MCPAuthzIntervalSeconds) * time.Second,
+			Log:       ctrl.Log.WithName("mcp-authz"),
+		}
+		a.wg.Go(func() {
+			<-a.mgr.Elected()
+			syncer.Run(ctx)
+		})
+		logger.Info("MCP authz policy sync enabled",
+			"targets", len(targets),
+			"intervalSeconds", a.cfg.MCPAuthzIntervalSeconds,
+		)
+	}
+
 	return a.mgr.Start(ctx)
 }
 

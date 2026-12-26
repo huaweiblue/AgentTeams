@@ -53,6 +53,52 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "agentteams.controller.serviceAccountName" . }}
     namespace: {{ include "agentteams.namespace" . }}
+{{- /* One Role + RoleBinding per distinct MCP authz target namespace: create any
+       Secret there, and manage only that namespace's mcp-authz-<service> Secrets. */ -}}
+{{- $mcpAuthz := .Values.controller.mcpAuthz | default dict }}
+{{- $mcpAuthzNamespaces := dict }}
+{{- range $mcpAuthz.targets | default (list) }}
+{{- $_ := set $mcpAuthzNamespaces .namespace true }}
+{{- end }}
+{{- range $ns, $_ := $mcpAuthzNamespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "agentteams.controller.fullname" $ }}-mcp-authz
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "agentteams.component.labels" (dict "root" $ "component" "controller") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames:
+      {{- range $mcpAuthz.targets }}
+      {{- if eq .namespace $ns }}
+      - {{ printf "mcp-authz-%s" .service | quote }}
+      {{- end }}
+      {{- end }}
+    verbs: ["get", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "agentteams.controller.fullname" $ }}-mcp-authz
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "agentteams.component.labels" (dict "root" $ "component" "controller") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "agentteams.controller.fullname" $ }}-mcp-authz
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "agentteams.controller.serviceAccountName" $ }}
+    namespace: {{ include "agentteams.namespace" $ }}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
