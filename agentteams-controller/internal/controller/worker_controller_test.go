@@ -142,6 +142,36 @@ func TestWorkerTeamNameUsesPersistedMembershipAnnotation(t *testing.T) {
 	}
 }
 
+func TestWorkerKnowledgeCurationRequiresTeamOptIn(t *testing.T) {
+	worker := &v1beta1.Worker{ObjectMeta: metav1.ObjectMeta{Name: "leader", Namespace: "agents"}}
+	cases := []struct {
+		name    string
+		cfg     *v1beta1.TeamKnowledgeCurationSpec
+		enabled bool
+	}{
+		{name: "missing setting defaults off", cfg: nil, enabled: false},
+		{name: "explicitly disabled", cfg: &v1beta1.TeamKnowledgeCurationSpec{Enabled: false}, enabled: false},
+		{name: "enabled", cfg: &v1beta1.TeamKnowledgeCurationSpec{Enabled: true}, enabled: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			team := &v1beta1.Team{
+				ObjectMeta: metav1.ObjectMeta{Name: "team-cr", Namespace: "agents"},
+				Spec: v1beta1.TeamSpec{
+					KnowledgeCuration: tc.cfg,
+					WorkerMembers: []v1beta1.TeamWorkerRef{
+						{Name: "leader", Role: "team_leader"},
+					},
+				},
+			}
+			rig := newWorkerRig(t, worker, team)
+			if got := rig.r.owningTeamKnowledgeCurationEnabled(context.Background(), worker); got != tc.enabled {
+				t.Fatalf("owningTeamKnowledgeCurationEnabled=%v, want %v", got, tc.enabled)
+			}
+		})
+	}
+}
+
 func TestWorkerReconcileDoesNotOverwriteTeamOwnedRuntimeConfig(t *testing.T) {
 	worker := newWorker("leader", v1beta1.WorkerSpec{
 		Runtime: "qwenpaw",

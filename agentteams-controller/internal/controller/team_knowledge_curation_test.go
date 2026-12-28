@@ -60,6 +60,9 @@ func TestMaybeSendKnowledgeCuration(t *testing.T) {
 	}
 	team := &v1beta1.Team{
 		ObjectMeta: metav1.ObjectMeta{Name: "aidd-ops", Namespace: "agentteams-system"},
+		Spec: v1beta1.TeamSpec{
+			KnowledgeCuration: &v1beta1.TeamKnowledgeCurationSpec{Enabled: true},
+		},
 		Status: v1beta1.TeamStatus{
 			TeamRoomID:  "!team:at.huawei.blue",
 			LeaderReady: true,
@@ -143,5 +146,53 @@ func TestMaybeSendKnowledgeCuration(t *testing.T) {
 	r.maybeSendKnowledgeCuration(context.Background(), team, leader, team.Status.TeamRoomID, "team-admin-token", now)
 	if len(sender.calls) != 2 {
 		t.Fatalf("sends for team without KB ID = %d, want 2", len(sender.calls))
+	}
+}
+
+func TestMaybeSendKnowledgeCurationRequiresOptIn(t *testing.T) {
+	now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	leaderMXID := "@ops-lead:at.huawei.blue"
+	leader := &v1beta1.Worker{
+		ObjectMeta: metav1.ObjectMeta{Name: "ops-lead"},
+		Status: v1beta1.WorkerStatus{
+			MatrixUserID: leaderMXID,
+			Knowledge:    &v1beta1.KnowledgeStatus{WriterReady: true},
+		},
+	}
+	cases := []struct {
+		name string
+		spec v1beta1.TeamSpec
+	}{
+		{name: "unset", spec: v1beta1.TeamSpec{}},
+		{name: "explicitly disabled", spec: v1beta1.TeamSpec{KnowledgeCuration: &v1beta1.TeamKnowledgeCurationSpec{Enabled: false}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sender := &fakeCurationSender{}
+			r := &TeamReconciler{
+				KnowledgeCurationSender:   sender,
+				KnowledgeCurationInterval: 24 * time.Hour,
+			}
+			team := &v1beta1.Team{
+				ObjectMeta: metav1.ObjectMeta{Name: "aidd-ops", Namespace: "agentteams-system"},
+				Spec:       tc.spec,
+				Status: v1beta1.TeamStatus{
+					TeamRoomID:  "!team:at.huawei.blue",
+					LeaderReady: true,
+					Knowledge: &v1beta1.KnowledgeStatus{
+						Ready:             true,
+						KnowledgeBaseID:   "kb-aidd-ops",
+						KnowledgeBaseName: "AgentTeams aidd-ops 知识库",
+					},
+				},
+			}
+			r.maybeSendKnowledgeCuration(context.Background(), team, leader, team.Status.TeamRoomID, "team-admin-token", now)
+			if len(sender.calls) != 0 {
+				t.Fatalf("sends = %d, want 0 when curation is not enabled", len(sender.calls))
+			}
+			if team.Status.LastKnowledgeCurationAt != "" {
+				t.Fatalf("lastKnowledgeCurationAt = %q, want empty", team.Status.LastKnowledgeCurationAt)
+			}
+		})
 	}
 }

@@ -611,6 +611,11 @@ type TeamSpec struct {
 	// +kubebuilder:validation:MaxItems=20
 	Webhooks []TeamWebhookSpec `json:"webhooks,omitempty"`
 
+	// KnowledgeCuration opts the team into the periodic Leader knowledge
+	// digest. Disabled by default; without it the Leader gets no writer
+	// endpoint and no scheduled curation prompt.
+	KnowledgeCuration *TeamKnowledgeCurationSpec `json:"knowledgeCuration,omitempty"`
+
 	// EnvironmentRefs lists Environment CR names exposed to this team's workers.
 	// The env-controller unions Team and Worker refs; the controller must
 	// round-trip this field on every write or ssh-broker loses the binding.
@@ -668,6 +673,18 @@ type TeamWorkerRef struct {
 	// Role is this member's role within the team: "team_leader" or "worker".
 	// +kubebuilder:validation:Enum=team_leader;worker
 	Role string `json:"role"`
+}
+
+// TeamKnowledgeCurationSpec controls optional scheduled curation of the team
+// knowledge base by the Team Leader.
+type TeamKnowledgeCurationSpec struct {
+	Enabled bool `json:"enabled,omitempty"`
+}
+
+// KnowledgeCurationEnabled reports whether the team opted into scheduled
+// knowledge curation. Missing config means disabled.
+func (s TeamSpec) KnowledgeCurationEnabled() bool {
+	return s.KnowledgeCuration != nil && s.KnowledgeCuration.Enabled
 }
 
 // TeamWebhookSpec is one team-scoped inbound webhook configuration. The

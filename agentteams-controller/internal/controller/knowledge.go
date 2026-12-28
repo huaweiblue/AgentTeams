@@ -48,15 +48,16 @@ func knowledgeSecretName(workerName string) string {
 }
 
 // reconcileWorkerKnowledge ensures the worker's WeKnora read MCP endpoint and,
-// for a team leader, its separate curation endpoint. Tokens are stored in one
-// controller-owned Secret and only projected into runtime configuration.
+// when allowWriter is true (team leader with curation enabled), its separate
+// curation endpoint. Tokens are stored in one controller-owned Secret and only
+// projected into runtime configuration.
 func reconcileWorkerKnowledge(
 	ctx context.Context,
 	c client.Client,
 	prov knowledge.Provisioner,
 	w *v1beta1.Worker,
 	teamName string,
-	isLeader bool,
+	allowWriter bool,
 ) ([]*v1beta1.MCPServer, error) {
 	if prov == nil || strings.TrimSpace(teamName) == "" {
 		return nil, nil
@@ -176,7 +177,7 @@ func reconcileWorkerKnowledge(
 	}
 
 	var writerErr error
-	if isLeader {
+	if allowWriter {
 		writerReq := knowledge.EnsureAgentRequest{
 			Team:   teamName,
 			Worker: w.Name,

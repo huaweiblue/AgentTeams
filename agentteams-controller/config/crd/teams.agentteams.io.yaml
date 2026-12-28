@@ -105,6 +105,16 @@ spec:
                 peerMentions:
                   type: boolean
                   description: "Whether team workers can @mention each other in group rooms (default: true)"
+                knowledgeCuration:
+                  type: object
+                  description: >
+                    Optional scheduled team-knowledge curation by the Team
+                    Leader. When disabled (the default) the Leader gets no
+                    writer MCP endpoint and no scheduled curation prompt.
+                  properties:
+                    enabled:
+                      type: boolean
+                      description: "Enable the periodic Leader knowledge digest (default: false)."
                 allowLeaderPromptEdit:
                   type: boolean
                   description: "Allow authorized requests for the Leader to edit its own or a team Worker's prompt (default: false)."

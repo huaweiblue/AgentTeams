@@ -338,7 +338,8 @@ func (r *WorkerReconciler) reconcileNormal(ctx context.Context, w *v1beta1.Worke
 	}
 	configContext := mctx
 	if inTeam && r.KnowledgeProvisioner != nil {
-		servers, knowledgeErr := reconcileWorkerKnowledge(ctx, r.Client, r.KnowledgeProvisioner, w, mctx.TeamName, teamRole == RoleTeamLeader)
+		allowWriter := teamRole == RoleTeamLeader && r.owningTeamKnowledgeCurationEnabled(ctx, w)
+		servers, knowledgeErr := reconcileWorkerKnowledge(ctx, r.Client, r.KnowledgeProvisioner, w, mctx.TeamName, allowWriter)
 		if knowledgeErr != nil {
 			// Knowledge access is an additive capability. Keep the Worker
 			// running when WeKnora is temporarily unavailable; the periodic
@@ -660,6 +661,26 @@ func (r *WorkerReconciler) owningTeamLlmTuning(ctx context.Context, w *v1beta1.W
 		}
 	}
 	return nil
+}
+
+// owningTeamKnowledgeCurationEnabled reports whether the team that owns this
+// worker opted into scheduled knowledge curation. Missing configuration and
+// lookup failures keep the default (disabled).
+func (r *WorkerReconciler) owningTeamKnowledgeCurationEnabled(ctx context.Context, w *v1beta1.Worker) bool {
+	var teams v1beta1.TeamList
+	if err := r.List(ctx, &teams, client.InNamespace(w.Namespace)); err != nil {
+		log.FromContext(ctx).Error(err, "list teams for knowledge curation setting (non-fatal)", "worker", w.Name)
+		return false
+	}
+	for i := range teams.Items {
+		team := &teams.Items[i]
+		for _, member := range team.Spec.WorkerMembers {
+			if member.Name == w.Name {
+				return team.Spec.KnowledgeCurationEnabled()
+			}
+		}
+	}
+	return false
 }
 
 func (r *WorkerReconciler) workerTeamName(ctx context.Context, w *v1beta1.Worker) (string, error) {

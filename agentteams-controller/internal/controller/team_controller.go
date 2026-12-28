@@ -773,7 +773,7 @@ func (r *TeamReconciler) deployTeamRuntimeConfigs(
 			} else if server != nil {
 				spec = withKnowledgeMCPServer(spec, server)
 			}
-			if role == RoleTeamLeader {
+			if role == RoleTeamLeader && t.Spec.KnowledgeCurationEnabled() {
 				writer, writerErr := knowledgeWriterMCPServerForWorker(ctx, r.Client, &member.worker)
 				if writerErr != nil {
 					log.FromContext(ctx).Error(writerErr, "resolve worker knowledge writer MCP failed (non-fatal)", "worker", member.runtimeName)
@@ -1149,6 +1149,9 @@ func (r *TeamReconciler) maybeSendKnowledgeCuration(
 	now time.Time,
 ) {
 	if r.KnowledgeCurationSender == nil || r.KnowledgeCurationInterval <= 0 {
+		return
+	}
+	if !t.Spec.KnowledgeCurationEnabled() {
 		return
 	}
 	if t.Status.Knowledge == nil || !t.Status.Knowledge.Ready || !t.Status.LeaderReady {
