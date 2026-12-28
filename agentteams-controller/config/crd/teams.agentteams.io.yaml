@@ -16,6 +16,11 @@ spec:
               type: object
               required: [workerMembers]
               properties:
+                environmentRefs:
+                  type: array
+                  description: Environment CR names (agentteams.io/v1beta1) this worker/team is associated with (multi-select).
+                  items:
+                    type: string
                 description:
                   type: string
                 githubRepository:

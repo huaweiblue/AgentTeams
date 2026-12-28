@@ -473,3 +473,63 @@ func TestLoop_DeepCopy(t *testing.T) {
 		t.Fatalf("DeepCopy allocated nil status pointers: %+v", cpNil.Status)
 	}
 }
+
+// TestTeamSpec_EnvironmentRefsRoundTrip guards the ssh-broker environment
+// binding: Environment CR names live in spec.environmentRefs, outside the
+// original controller schema vocabulary. The typed field must survive JSON
+// marshaling on every controller write and be isolated by DeepCopy.
+func TestTeamSpec_EnvironmentRefsRoundTrip(t *testing.T) {
+	refs := []string{"199-211-4-2", "hk-main"}
+	src := Team{Spec: TeamSpec{
+		EnvironmentRefs: refs,
+		WorkerMembers:   []TeamWorkerRef{{Name: "super-ops", Role: "team_leader"}},
+	}}
+
+	data, err := json.Marshal(src)
+	if err != nil {
+		t.Fatalf("marshal Team: %v", err)
+	}
+	if !strings.Contains(string(data), `"environmentRefs":["199-211-4-2","hk-main"]`) {
+		t.Fatalf("marshaled Team lost environmentRefs: %s", data)
+	}
+	var decoded Team
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("unmarshal Team: %v", err)
+	}
+	if !reflect.DeepEqual(decoded.Spec.EnvironmentRefs, refs) {
+		t.Fatalf("environmentRefs round-trip = %v, want %v", decoded.Spec.EnvironmentRefs, refs)
+	}
+
+	cp := *src.DeepCopy()
+	cp.Spec.EnvironmentRefs[0] = "mutated"
+	if src.Spec.EnvironmentRefs[0] != refs[0] {
+		t.Fatalf("DeepCopy aliased TeamSpec.EnvironmentRefs: %v", src.Spec.EnvironmentRefs)
+	}
+}
+
+// TestWorkerSpec_EnvironmentRefsRoundTrip mirrors the Team test for Worker CRs.
+func TestWorkerSpec_EnvironmentRefsRoundTrip(t *testing.T) {
+	refs := []string{"179-175-2-2", "relay-password"}
+	src := Worker{Spec: WorkerSpec{Model: "m", EnvironmentRefs: refs}}
+
+	data, err := json.Marshal(src)
+	if err != nil {
+		t.Fatalf("marshal Worker: %v", err)
+	}
+	if !strings.Contains(string(data), `"environmentRefs":["179-175-2-2","relay-password"]`) {
+		t.Fatalf("marshaled Worker lost environmentRefs: %s", data)
+	}
+	var decoded Worker
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("unmarshal Worker: %v", err)
+	}
+	if !reflect.DeepEqual(decoded.Spec.EnvironmentRefs, refs) {
+		t.Fatalf("environmentRefs round-trip = %v, want %v", decoded.Spec.EnvironmentRefs, refs)
+	}
+
+	cp := *src.DeepCopy()
+	cp.Spec.EnvironmentRefs[0] = "mutated"
+	if src.Spec.EnvironmentRefs[0] != refs[0] {
+		t.Fatalf("DeepCopy aliased WorkerSpec.EnvironmentRefs: %v", src.Spec.EnvironmentRefs)
+	}
+}

@@ -272,6 +272,10 @@ type WorkerSpec struct {
 	Skills             []string            `json:"skills,omitempty"`       // built-in skills only
 	RemoteSkills       []RemoteSkillSource `json:"remoteSkills,omitempty"` // remote skills from source registries
 	McpServers         []MCPServer         `json:"mcpServers,omitempty"`
+	// EnvironmentRefs lists Environment CR names this worker is associated with.
+	// The env-controller unions Team and Worker refs when building ssh-broker
+	// consumers; the controller must round-trip this field on every write.
+	EnvironmentRefs []string `json:"environmentRefs,omitempty"`
 	// KnowledgeBaseIDs lists extra WeKnora knowledge bases within the team
 	// tenant that this agent may read in addition to the team knowledge base.
 	// The provisioner verifies that each id belongs to the team tenant.
@@ -606,6 +610,11 @@ type TeamSpec struct {
 	// SHA-256 hashes, so the plaintext is shown once at create/rotate time.
 	// +kubebuilder:validation:MaxItems=20
 	Webhooks []TeamWebhookSpec `json:"webhooks,omitempty"`
+
+	// EnvironmentRefs lists Environment CR names exposed to this team's workers.
+	// The env-controller unions Team and Worker refs; the controller must
+	// round-trip this field on every write or ssh-broker loses the binding.
+	EnvironmentRefs []string `json:"environmentRefs,omitempty"`
 
 	// AllowLeaderPromptEdit permits authorized human requests to the current
 	// Team Leader to edit its own prompt or a Worker prompt in this Team.

@@ -16,6 +16,11 @@ spec:
               type: object
               required: [model]
               properties:
+                environmentRefs:
+                  type: array
+                  description: Environment CR names (agentteams.io/v1beta1) this worker/team is associated with (multi-select).
+                  items:
+                    type: string
                 model:
                   type: string
                   description: LLM model ID (e.g. claude-sonnet-4-6, qwen3.6-plus)
