@@ -47,6 +47,13 @@ RUN apk add --no-cache curl && \
 # ============ Final: Minimal image with all artifacts ============
 FROM ${HIGRESS_REGISTRY}/higress/alpine:3.20
 
+ARG CONTROLLER_VERSION=dev
+ARG SOURCE_REPOSITORY=https://github.com/huaweiblue/AgentTeams
+ARG SOURCE_REVISION=unknown
+LABEL org.opencontainers.image.source="${SOURCE_REPOSITORY}" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}" \
+      org.opencontainers.image.version="${CONTROLLER_VERSION}"
+
 RUN apk add --no-cache bash jq curl unzip kubectl
 
 COPY --from=mc /usr/bin/mc /usr/local/bin/mc

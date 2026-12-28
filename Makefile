@@ -81,7 +81,9 @@ endif
 REGISTRY_ARG = --build-arg HIGRESS_REGISTRY=$(HIGRESS_REGISTRY)
 BUILTIN_VERSION_ARG = --build-arg BUILTIN_VERSION=$(VERSION)
 CONTROLLER_VERSION ?= $(if $(filter latest,$(VERSION)),dev,$(VERSION))
-CONTROLLER_VERSION_ARG = --build-arg CONTROLLER_VERSION=$(CONTROLLER_VERSION) --label org.opencontainers.image.version=$(CONTROLLER_VERSION)
+SOURCE_REPOSITORY ?= $(shell git remote get-url origin 2>/dev/null || echo https://github.com/huaweiblue/AgentTeams)
+SOURCE_REVISION ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
+CONTROLLER_VERSION_ARG = --build-arg CONTROLLER_VERSION=$(CONTROLLER_VERSION) --label org.opencontainers.image.version=$(CONTROLLER_VERSION) --build-arg SOURCE_REPOSITORY=$(SOURCE_REPOSITORY) --build-arg SOURCE_REVISION=$(SOURCE_REVISION) --label org.opencontainers.image.source=$(SOURCE_REPOSITORY) --label org.opencontainers.image.revision=$(SOURCE_REVISION)
 
 # Named build context for shared libraries (requires BuildKit / Docker 23+)
 SHARED_LIB_CTX = --build-context agentteams=. --build-context shared=./shared/lib

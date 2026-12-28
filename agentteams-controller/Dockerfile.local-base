@@ -1,11 +1,17 @@
 # Local rebuild of the controller image on top of the official release image.
-# Only the two Go binaries and the CRD manifests come from this source tree;
-# kubectl, mc, kube-apiserver and the agent assets stay as shipped in the
-# official image of the same version. Use it where the build host cannot
+# The two Go binaries, the knowledge provisioner, the CRDs and all role prompts /
+# plugins come from this source tree; kubectl, mc and kube-apiserver stay as shipped
+# in the official image of the same version. Use it where the build host cannot
 # reach dl-cdn.alpinelinux.org / dl.k8s.io (the default Dockerfile needs both).
 #
+# The agent/ and plugins/ directories are assembled by the repository root's
+# `make stage-agent-assets` target and must exist in this build context (the root
+# `make build-agentteams-controller` target does that automatically):
+#
+#   make stage-agent-assets
 #   docker build --network=host -f Dockerfile.local-base \
-#     --build-arg CONTROLLER_VERSION=v1.3.1-mcp-authz.1 \
+#     --build-arg CONTROLLER_VERSION=v1.3.1-knowledge.7 \
+#     --build-arg SOURCE_REVISION=$(git rev-parse HEAD) \
 #     -t <registry>/<repo>/agentteams-controller:<tag> ./agentteams-controller/
 
 ARG HIGRESS_REGISTRY=higress-registry.cn-hangzhou.cr.aliyuncs.com
@@ -25,8 +31,20 @@ RUN CGO_ENABLED=1 go build -tags netgo,osusergo \
     -ldflags "-X main.version=${CONTROLLER_VERSION} -extldflags '-static'" \
     -o /agentteams-controller ./cmd/controller/
 RUN CGO_ENABLED=0 go build -o /agt ./cmd/agt/
+RUN CGO_ENABLED=0 go build -o /agentteams-knowledge-provisioner ./cmd/knowledge-provisioner/
 
 FROM ${HIGRESS_REGISTRY}/agentteams/agentteams-controller:${BASE_VERSION}
+ARG CONTROLLER_VERSION=dev
+ARG SOURCE_REPOSITORY=https://github.com/huaweiblue/AgentTeams
+ARG SOURCE_REVISION=unknown
+LABEL org.opencontainers.image.source="${SOURCE_REPOSITORY}" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}" \
+      org.opencontainers.image.version="${CONTROLLER_VERSION}"
 COPY --from=builder /agentteams-controller /usr/local/bin/agentteams-controller
 COPY --from=builder /agt /usr/local/bin/agt
+COPY --from=builder /agentteams-knowledge-provisioner /usr/local/bin/agentteams-knowledge-provisioner
 COPY config/crd/ /opt/agentteams/config/crd/
+COPY config/apparmor/ /opt/agentteams/config/apparmor/
+LABEL io.agentteams.bwrap-apparmor="1"
+COPY agent/ /opt/agentteams/agent/
+COPY plugins/ /opt/agentteams/plugins/
