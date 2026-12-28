@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,29 @@ import unittest
 import yaml
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/release/build-harness-platform.sh'
+CODEX_TOOL_PROGRESS_SOURCE = '''
+def publish():
+    return {"msgtype": "m.notice", "body": "preview", "org.agentteams.progress_only": True}
+
+
+def ack():
+    return {"msgtype": "m.notice", "body": "ack", "org.agentteams.progress_only": True}
+
+
+def commentary():
+    return {"msgtype": "m.notice", "body": "thinking", "org.agentteams.progress_only": True}
+
+
+class Progress:
+    def _run(self, blocks, supplement):
+        return {"blocks": blocks}
+
+    def finish(self):
+        return {
+            "msgtype": "m.notice", "body": text, "org.agentteams.progress_only": True,
+            "org.agentteams.run": self._run([{"type": "end", "kind": "completed", "title": text}], None),
+        }
+'''
 
 class HarnessPublicationTest(unittest.TestCase):
     def test_standard_release_uses_six_selected_harnesses(self):
@@ -38,7 +62,8 @@ class HarnessPublicationTest(unittest.TestCase):
         self.assertTrue(inputs['publish']['default'])
         self.assertEqual(workflow['jobs']['publish']['if'], 'inputs.publish')
 
-    def exercise(self, runtime, fail_smoke=False, fail_harness_smoke=False, bwrap=False):
+    def exercise(self, runtime, fail_smoke=False, fail_harness_smoke=False, bwrap=False,
+                 codex_source=CODEX_TOOL_PROGRESS_SOURCE):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             log = root / 'calls.jsonl'
@@ -47,20 +72,30 @@ import json, os, sys
 with open(os.environ['CALL_LOG'], 'a') as out:
     out.write(json.dumps([os.path.basename(sys.argv[0]), *sys.argv[1:]]) + '\\n')
 if os.path.basename(sys.argv[0]) == 'git': print('candidate-sha')
+if os.path.basename(sys.argv[0]) == 'python3':
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 if '/usr/bin/bwrap' in ' '.join(sys.argv) and sys.argv[1:2] == ['run']: print(os.environ.get('BWRAP', '0'))
 if os.environ.get('FAIL_SMOKE') == '1' and sys.argv[1:2] == ['run']: sys.exit(9)
 if os.environ.get('FAIL_HARNESS_SMOKE') == '1' and sys.argv[1:4] == ['-C', 'deepseek-harness', 'smoke']: sys.exit(10)
 '''
-            for name in ['docker', 'make', 'git']:
+            for name in ['docker', 'make', 'git', 'python3']:
                 (root / name).write_text(tool)
                 (root / name).chmod(0o755)
+            if runtime == 'codex':
+                (root / 'scripts/release').mkdir(parents=True)
+                shutil.copy2(SCRIPT.parent / 'codex_progress_compat.py',
+                             root / 'scripts/release/codex_progress_compat.py')
+                tool_progress = root / 'codex-harness/src/agentteams_codex/tool_progress.py'
+                tool_progress.parent.mkdir(parents=True)
+                tool_progress.write_text(codex_source, encoding='utf-8')
             env = {**os.environ, 'PATH': str(root) + ':' + os.environ['PATH'],
                    'BWRAP': str(int(bwrap)), 'CALL_LOG': str(log), 'REGISTRY': 'registry.test',
                    'RELEASE_VERSION': 'v1.2.7', 'FAIL_SMOKE': str(int(fail_smoke)),
                    'FAIL_HARNESS_SMOKE': str(int(fail_harness_smoke))}
             result = subprocess.run(['bash', str(SCRIPT), runtime, 'candidate-arm64',
                                      'linux/arm64', 'registry.test/controller@sha256:123'],
-                                    env=env, capture_output=True, text=True)
+                                    env=env, capture_output=True, text=True,
+                                    cwd=root if runtime == 'codex' else None)
             calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             return result.returncode, calls
 
@@ -109,8 +144,13 @@ if os.environ.get('FAIL_HARNESS_SMOKE') == '1' and sys.argv[1:4] == ['-C', 'deep
     def test_codex_source_build_uses_the_same_controller(self):
         code, calls = self.exercise('codex')
         self.assertEqual(code, 0)
+        self.assertIn(['python3', 'scripts/release/codex_progress_compat.py',
+                       'codex-harness/src/agentteams_codex/tool_progress.py'], calls)
         source_build = next(call for call in calls if call[:2] == ['docker', 'build'] and call[-1] == 'codex-harness')
         self.assertIn('AGENTTEAMS_CONTROLLER_IMAGE=registry.test/controller@sha256:123', source_build)
+        code, calls = self.exercise('codex', codex_source='def unrelated():\n    pass\n')
+        self.assertNotEqual(code, 0)
+        self.assertFalse(any(call[0] == 'docker' for call in calls))
 
     def test_unknown_runtime_never_builds_or_pushes(self):
         code, calls = self.exercise('unknown')

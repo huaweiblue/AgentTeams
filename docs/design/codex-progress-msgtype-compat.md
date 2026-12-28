@@ -15,11 +15,12 @@ Codex 镜像在构建时向 `agentteams_codex/tool_progress.py` 注入一个轻�
 |---|---|---|---|
 | `AGENTTEAMS_CODEX_PROGRESS_MSGTYPE` | `m.notice` \| `m.text` | `m.notice` | 仅影响过程文本消息；其他值回退为 `m.notice` |
 
-开关只改变过程文本的 `msgtype`，保留以下协议字段与行为：
+开关按配置切换过程文本的 `msgtype`，并在构建补丁中确保 `finish` 的 `end`
+块也携带空的 `m.mentions`；同时保留以下协议字段与行为：
 
 - `org.agentteams.progress_only: true`
 - `org.agentteams.run` 结构化块与可读 `body`
-- `m.mentions: {"user_ids": []}`
+- `m.mentions: {"user_ids": []}`（包括 `finish` 的 `end` 块）
 - `m.replace` / `m.new_content` 流式更新的外层与内层消息类型一致
 
 不修改最终答复（`publish_raw_saved` 仍强制 `m.text`）、工具卡片（原本即为
@@ -41,7 +42,7 @@ Codex 镜像在构建时向 `agentteams_codex/tool_progress.py` 注入一个轻�
 ## 验证
 
 - `python3 -m unittest -v scripts/tests/test_codex_progress_compat.py`
-  覆盖四处过程文本、`m.new_content`、默认值/切换值/非法值回退与幂等性。
+  覆盖四处过程文本、`m.new_content`、`finish` end 块空 mentions、默认值/切换值/非法值回退与幂等性。
 - `bash -n scripts/release/build-harness-platform.sh` 校验构建脚本语法。
 - 真实 MindRoom 展示、是否触发自动回复及流式编辑行为需在部署包含该开关的
   Codex 镜像后做集成验证。

@@ -35,8 +35,18 @@ def _send_ack():
     return {"msgtype": "m.notice", "body": "ack", "org.agentteams.progress_only": True}
 
 
-def finish():
-    return {"msgtype": "m.notice", "body": "done", "org.agentteams.progress_only": True}
+class _Progress:
+    def _run(self, blocks, supplement):
+        return {"blocks": blocks}
+
+    def finish(self):
+        text = "done"
+        return {
+            "msgtype": "m.notice", "body": text, "org.agentteams.progress_only": True,
+            "org.agentteams.run": self._run(
+                [{"type": "end", "kind": "completed", "title": text}], None
+            ),
+        }
 
 
 def commentary():
@@ -66,6 +76,14 @@ class CodexProgressCompatTest(unittest.TestCase):
         self.assertEqual(content["body"], "hello")
         self.assertEqual(content["m.mentions"], {"user_ids": []})
         self.assertIs(content["org.agentteams.progress_only"], True)
+        finish = namespace["_Progress"]().finish()
+        self.assertEqual(finish["msgtype"], "m.notice")
+        self.assertEqual(finish["m.mentions"], {"user_ids": []})
+        self.assertEqual(
+            finish["org.agentteams.run"]["blocks"],
+            [{"type": "end", "kind": "completed", "title": "done"}],
+        )
+        self.assertNotIn("m.mentions", namespace["_send_ack"]())
         self.assertEqual(namespace["keep_unrelated_notice"](), {"label": "m.notice"})
 
     def test_env_switches_outer_and_replace_msgtype_to_text(self):
@@ -80,8 +98,25 @@ class CodexProgressCompatTest(unittest.TestCase):
             self.assertEqual(content["msgtype"], "m.text")
             self.assertEqual(content["m.new_content"]["msgtype"], "m.text")
             self.assertEqual(namespace["_send_ack"]()["msgtype"], "m.text")
-            self.assertEqual(namespace["finish"]()["msgtype"], "m.text")
+            self.assertEqual(namespace["_Progress"]().finish()["msgtype"], "m.text")
             self.assertEqual(namespace["commentary"]()["msgtype"], "m.text")
+
+    def test_finish_end_gets_empty_mentions_in_text_mode(self):
+        namespace, _ = self._load_patched_module(SAMPLE_SOURCE)
+
+        with mock.patch.dict(
+            os.environ,
+            {"AGENTTEAMS_CODEX_PROGRESS_MSGTYPE": "m.text"},
+            clear=True,
+        ):
+            finish = namespace["_Progress"]().finish()
+
+        self.assertEqual(finish["msgtype"], "m.text")
+        self.assertEqual(finish["m.mentions"], {"user_ids": []})
+        self.assertEqual(
+            finish["org.agentteams.run"]["blocks"],
+            [{"type": "end", "kind": "completed", "title": "done"}],
+        )
 
     def test_invalid_env_value_falls_back_to_notice(self):
         namespace, _ = self._load_patched_module(SAMPLE_SOURCE)
@@ -106,10 +141,21 @@ class CodexProgressCompatTest(unittest.TestCase):
 def build(content):
     content["msgtype"] = "m.notice"
     return dict(msgtype="m.notice", body="body")
+
+
+class _Finish:
+    def _run(self, blocks, supplement):
+        return {"blocks": blocks}
+
+    def finish(self):
+        return {
+            "msgtype": "m.notice", "body": text, "org.agentteams.progress_only": True,
+            "org.agentteams.run": self._run([{"type": "end", "kind": "completed", "title": text}], None),
+        }
 '''
         namespace, replaced = self._load_patched_module(source)
 
-        self.assertEqual(replaced, 2)
+        self.assertEqual(replaced, 3)
         with mock.patch.dict(
             os.environ,
             {"AGENTTEAMS_CODEX_PROGRESS_MSGTYPE": "m.text"},
@@ -122,6 +168,10 @@ def build(content):
     def test_missing_expected_literals_fails_closed(self):
         with self.assertRaises(codex_progress_compat.PatchError):
             codex_progress_compat.patch_source("def helper():\n    return 'm.text'\n")
+        with self.assertRaises(codex_progress_compat.PatchError):
+            codex_progress_compat.patch_source(
+                'def build():\n    return {"msgtype": "m.notice", "body": "x"}\n'
+            )
 
     def test_patch_file_writes_changed_file_once(self):
         from tempfile import TemporaryDirectory
