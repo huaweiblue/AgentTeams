@@ -719,6 +719,14 @@ func NewHTTPServer(addr string, deps ServerDeps) *HTTPServer {
 	mux.Handle("POST /api/v1/secure-inputs", mw.RequireAuthz(authpkg.ActionUpdate, "gateway", nil)(secure))
 	mux.Handle("GET /api/v1/secure-inputs/{id}", mw.RequireAuthz(authpkg.ActionGet, "gateway", nil)(secure))
 	mux.Handle("POST /api/v1/secure-inputs/{id}/{action}", mw.RequireAuthz(authpkg.ActionUpdate, "gateway", nil)(secure))
+	// GitCode webhook inbox: the delivery endpoint authenticates with the
+	// provider's HMAC signature over the raw body; read/replay stay behind
+	// controller authentication. Events are recorded, ordered and dead-lettered
+	// in the durable CAS ledger (control/gitcode-events/).
+	gitCodeWebhook := newGitCodeWebhookHandler(deps, auditClient)
+	mux.Handle("POST /api/v1/gitcode/webhook", gitCodeWebhook)
+	mux.Handle("GET /api/v1/gitcode/events/{id}", mw.Authenticate(gitCodeWebhook))
+	mux.Handle("POST /api/v1/gitcode/events/{id}/replay", mw.Authenticate(gitCodeWebhook))
 	// Git write broker (GitCode): authenticated callers only; the handler
 	// enforces the per-role policy and the human approval gate. The ledger is
 	// durable and CAS-guarded; MCP clients use /mcp/git-write.
