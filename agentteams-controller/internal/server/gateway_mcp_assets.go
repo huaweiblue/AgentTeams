@@ -61,10 +61,16 @@ type mcpConnection struct {
 	RawConfig  string           `json:"rawConfig,omitempty"`
 	Database   *mcpDatabase     `json:"database,omitempty"`
 }
+type mcpToolPolicy struct {
+	Mode  string   `json:"mode"`
+	Tools []string `json:"tools"`
+}
+
 type managedMCP struct {
 	Name                  string            `json:"name"`
 	Description           string            `json:"description,omitempty"`
 	Connection            mcpConnection     `json:"connection"`
+	ToolPolicy            *mcpToolPolicy    `json:"toolPolicy,omitempty"`
 	Managed               bool              `json:"managed"`
 	URL                   string            `json:"url"`
 	Transport             string            `json:"transport"`
@@ -178,6 +184,14 @@ func publicMCP(record *managedMCP) map[string]any {
 	return out
 }
 
+func mergeToolPolicy(next, existing *managedMCP) {
+	// Omitting toolPolicy on an update keeps the existing restriction so a
+	// routine credential or endpoint update cannot silently widen the tools.
+	if next.ToolPolicy == nil {
+		next.ToolPolicy = existing.ToolPolicy
+	}
+}
+
 func mergeMCPSecrets(next *mcpConnection, old *mcpConnection) {
 	if old == nil {
 		return
@@ -207,6 +221,30 @@ func mergeMCPSecrets(next *mcpConnection, old *mcpConnection) {
 
 var mcpParameterName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 var protectedMCPHeader = regexp.MustCompile(`(?i)^(host|content-length|connection|transfer-encoding|authorization|mcp-.*|x-envoy-.*|x-mse-.*)$`)
+
+func validateMCPToolPolicy(policy *mcpToolPolicy) string {
+	if policy == nil {
+		return ""
+	}
+	if policy.Mode != "allowlist" || len(policy.Tools) == 0 || len(policy.Tools) > 100 {
+		return "toolPolicy must be an allowlist of 1 to 100 tools"
+	}
+	seen := map[string]bool{}
+	for _, name := range policy.Tools {
+		if !mcpParameterName.MatchString(name) || seen[name] {
+			return "invalid or duplicate toolPolicy tool name"
+		}
+		seen[name] = true
+	}
+	return ""
+}
+
+func mcpToolAllowed(policy *mcpToolPolicy, name string) bool {
+	if policy == nil {
+		return true
+	}
+	return contains(policy.Tools, name)
+}
 
 func validateMCP(record *managedMCP) error {
 	c := record.Connection
@@ -243,6 +281,9 @@ func validateMCP(record *managedMCP) error {
 			}
 			seen[key] = true
 		}
+	}
+	if problem := validateMCPToolPolicy(record.ToolPolicy); problem != "" {
+		return assetError(400, problem)
 	}
 	if c.Kind == "database" {
 		db := c.Database
@@ -702,6 +743,7 @@ func (h *gatewayAssets) saveMCP(ctx context.Context, raw json.RawMessage) (any, 
 			return nil, assetError(409, "remove Worker bindings before changing transport")
 		}
 		mergeMCPSecrets(&record.Connection, &existing.Connection)
+		mergeToolPolicy(&record, existing)
 		record.AuthorizedWorkers, record.PendingRemovalWorkers, record.WorkerConsumers, record.Probe, record.CreatedAt = existing.AuthorizedWorkers, existing.PendingRemovalWorkers, existing.WorkerConsumers, existing.Probe, existing.CreatedAt
 	} else {
 		record.AuthorizedWorkers = []string{}

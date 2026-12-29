@@ -64,6 +64,17 @@ func gitcodeReadOnlyTools() []map[string]any {
 	}
 }
 
+func gitcodeReadOnlyToolNames() []string {
+	tools := gitcodeReadOnlyTools()
+	names := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		if name, ok := tool["name"].(string); ok && name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // gitcodeReadOnlyRawConfig renders the managed REST MCP tool configuration for
 // the gitcode provider. compileMCPRest injects the stored bearer token as the
 // upstream Authorization header; the Worker never receives the token itself.
