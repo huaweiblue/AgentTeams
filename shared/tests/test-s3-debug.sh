@@ -132,7 +132,7 @@ put_remote() { # key content
 run_ok() {
     local desc="$1"; shift
     local err="${TMPDIR_ROOT}/stderr"
-    if OUT="$("${S3_DEBUG}" "$@" 2>"${err}")"; then
+    if OUT="$(bash "${S3_DEBUG}" "$@" 2>"${err}")"; then
         pass "${desc}"
     else
         fail "${desc} (exit $?): $(cat "${err}")"
@@ -143,7 +143,7 @@ run_ok() {
 run_deny() {
     local desc="$1"; shift
     local err="${TMPDIR_ROOT}/stderr" rc=0
-    "${S3_DEBUG}" "$@" >/dev/null 2>"${err}" || rc=$?
+    bash "${S3_DEBUG}" "$@" >/dev/null 2>"${err}" || rc=$?
     if [[ "${rc}" == "2" ]]; then
         pass "${desc}"
     else
@@ -155,7 +155,7 @@ run_deny() {
 run_fail() {
     local desc="$1"; shift
     local err="${TMPDIR_ROOT}/stderr" rc=0
-    "${S3_DEBUG}" "$@" >/dev/null 2>"${err}" || rc=$?
+    bash "${S3_DEBUG}" "$@" >/dev/null 2>"${err}" || rc=$?
     if [[ "${rc}" == "1" ]]; then
         pass "${desc}"
     else

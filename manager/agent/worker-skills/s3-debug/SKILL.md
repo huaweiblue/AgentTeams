@@ -12,10 +12,11 @@ Never touch human data, controller state (`control/`, `mcp-servers/`, `audit/`) 
 
 ## Requirements
 
-The helper script ships beside this file:
+The helper script ships beside this file. Invoke it through `bash`, because the file is not guaranteed to carry an executable bit:
 
 ```bash
-S3_DEBUG="$(dirname "$0")/scripts/s3-debug.sh"   # or use the absolute path of this skill
+SKILL_DIR="<absolute path of this skill>"
+S3_DEBUG="${SKILL_DIR}/scripts/s3-debug.sh"
 ```
 
 Before using it, confirm the environment is ready:
@@ -28,29 +29,29 @@ mc ls "${AGENTTEAMS_STORAGE_PREFIX}/" >/dev/null
 Required environment (normally pre-set in your session): `AGENTTEAMS_STORAGE_PREFIX` (`<mc-alias>/<bucket>`), `AGENTTEAMS_WORKER_NAME`. Team and task scope can be passed explicitly or via `AGENTTEAMS_TEAM_NAME` / `AGENTTEAMS_TASK_ID`:
 
 ```bash
-s3-debug.sh --team <team> --task <task-id> <command> ...
+bash "${S3_DEBUG}" --team <team> --task <task-id> <command> ...
 ```
 
 ## Commands
 
-Run `s3-debug.sh --help` for the full usage. Exit code `2` means rejected by the path guard or bad arguments; `1` means the storage operation itself failed.
+Run `bash "${S3_DEBUG}" --help` for the full usage. Exit code `2` means rejected by the path guard or bad arguments; `1` means the storage operation itself failed.
 
 ```bash
 # List a directory prefix (read)
-s3-debug.sh ls "shared/tasks/<task-id>/"
+bash "${S3_DEBUG}" ls "shared/tasks/<task-id>/"
 
 # Show metadata and size for one object (read)
-s3-debug.sh stat "agents/${AGENTTEAMS_WORKER_NAME}/workspace/out/report.md"
+bash "${S3_DEBUG}" stat "agents/${AGENTTEAMS_WORKER_NAME}/workspace/out/report.md"
 
 # Download and size-check (read)
-s3-debug.sh get "shared/tasks/<task-id>/input/data.csv" /tmp/data.csv
+bash "${S3_DEBUG}" get "shared/tasks/<task-id>/input/data.csv" /tmp/data.csv
 
 # Upload, lock-check and size-check (write)
-s3-debug.sh put /tmp/result.json "shared/tasks/<task-id>/result.json"
+bash "${S3_DEBUG}" put /tmp/result.json "shared/tasks/<task-id>/result.json"
 
 # Write into your own or your team's area
-s3-debug.sh put /tmp/debug.log "agents/${AGENTTEAMS_WORKER_NAME}/debug/debug.log"
-s3-debug.sh --team <team> put /tmp/notes.md "teams/<team>/notes.md"
+bash "${S3_DEBUG}" put /tmp/debug.log "agents/${AGENTTEAMS_WORKER_NAME}/debug/debug.log"
+bash "${S3_DEBUG}" --team <team> put /tmp/notes.md "teams/<team>/notes.md"
 ```
 
 ## Allowed paths
@@ -64,7 +65,7 @@ Keys are logical S3 keys relative to the bucket (no leading `/`, no `..`, no bac
 
 ## Safety behavior
 
-- A write refuses when a lock marker exists at `<key>.processing` or in the target directory as `.processing`. Check it with `s3-debug.sh stat "<key>.processing"` when you need to know why a write was refused.
+- A write refuses when a lock marker exists at `<key>.processing` or in the target directory as `.processing`. Check it with `bash "${S3_DEBUG}" stat "<key>.processing"` when you need to know why a write was refused.
 - `put` and `get` compare the local byte count with the stored object size reported by `mc stat --json` and fail with exit code `1` on a mismatch. `get` never returns success on a truncated file.
 - Transient storage errors (5xx, timeouts, connection resets, `SlowDown`) are retried up to 3 attempts in total (`S3_DEBUG_RETRIES` overrides). Permission and not-found errors fail immediately.
 - Do not delete objects from this tool; delete through the task workflow or the Manager when appropriate.
