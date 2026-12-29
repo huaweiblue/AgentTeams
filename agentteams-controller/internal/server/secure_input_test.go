@@ -287,6 +287,74 @@ func TestSecureInputUpdatesRegisteredMCPAuthentication(t *testing.T) {
 	}
 }
 
+func TestSecureInputGitCodeReadOnlyConnection(t *testing.T) {
+	ctx := context.Background()
+	assets := &gatewayAssets{gateway: &assetGateway{}, resources: NewResourceHandler(nil, "default", nil, "", nil).WithOSS(ossfake.NewMemory()), gatewayURL: "http://gateway.test"}
+	s := testSecureInputs(t, assets)
+	spec := map[string]string{"recipient": siAdmin.MatrixUserID, "name": "gitcode-squad-ro", "provider": "gitcode"}
+	w := siCall(s, siManager, "POST", "", "", spec)
+	if w.Code != 201 {
+		t.Fatalf("create request: %d %s", w.Code, w.Body)
+	}
+	view := decodeObject(w.Body.Bytes())
+	if view["endpoint"] != gitcodeAPIBase || view["provider"] != "gitcode" {
+		t.Fatal("gitcode provider did not bind the trusted API endpoint")
+	}
+	id := textField(view["id"])
+	w = siCall(s, siAdmin, "GET", id, "", nil)
+	pub := textField(decodeObject(w.Body.Bytes())["publicKey"])
+	secret := "gitcode-test-access-token"
+	w = siCall(s, siAdmin, "POST", id, "submit", siEncrypt(t, id, pub, secret))
+	if w.Code != 200 || decodeObject(w.Body.Bytes())["status"] != "saved" || strings.Contains(w.Body.String(), secret) {
+		t.Fatalf("submit request: %d %s", w.Code, w.Body)
+	}
+	record, err := assets.readMCP(ctx, "gitcode-squad-ro")
+	if err != nil || record == nil {
+		t.Fatalf("read saved record: %v", err)
+	}
+	c := record.Connection
+	if c.Kind != "rest" || c.BackendURL != gitcodeAPIBase || c.Transport != "streaminghttp" ||
+		c.Auth.Type != "bearer" || c.Auth.Secret != secret || c.Timeout != gitcodeTimeout {
+		t.Fatal("unexpected gitcode MCP connection")
+	}
+	if err := validateMCP(record); err != nil {
+		t.Fatalf("gitcode MCP record must validate: %v", err)
+	}
+	compiled, err := compileMCPRest(record)
+	if err != nil {
+		t.Fatalf("gitcode MCP tools must compile: %v", err)
+	}
+	for _, want := range []string{"list_pull_requests", "get_file_contents", "list_commits", "list_issues"} {
+		if !strings.Contains(c.RawConfig, want) || !strings.Contains(compiled, want) {
+			t.Fatalf("missing read tool %q", want)
+		}
+	}
+	for _, banned := range []string{"merge_pull_request", "create_pull_request", "update_pull_request", "create_branch", "delete_branch", "create_or_update_file", "push_files"} {
+		if strings.Contains(c.RawConfig, banned) || strings.Contains(compiled, banned) {
+			t.Fatalf("write tool %q must not be registered", banned)
+		}
+	}
+	if strings.Contains(strings.ToLower(c.RawConfig), "authorization") {
+		t.Fatal("raw tool config must not embed credentials")
+	}
+	if strings.Contains(strings.ToLower(jsonString(t, publicMCP(record))), secret) {
+		t.Fatal("public MCP record leaked the GitCode token")
+	}
+	w = siCall(s, siManager, "POST", "", "", spec)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "already exists") {
+		t.Fatalf("duplicate gitcode target: %d %s", w.Code, w.Body)
+	}
+}
+
+func jsonString(t *testing.T, value any) string {
+	t.Helper()
+	b, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func TestSecureInputDisplay(t *testing.T) {
 	s := testSecureInputs(t, &gatewayAssets{resources: NewResourceHandler(nil, "default", nil, "", nil).WithOSS(ossfake.NewMemory())})
 	spec := map[string]any{"recipient": siAdmin.MatrixUserID, "name": "fresh", "provider": "github"}

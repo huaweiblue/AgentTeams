@@ -149,6 +149,8 @@ func (s *secureInputs) create(w http.ResponseWriter, r *http.Request) {
 	switch spec.Provider {
 	case "github":
 		endpoint = "https://api.githubcopilot.com/mcp/"
+	case "gitcode":
+		endpoint = gitcodeAPIBase
 	case "bailian":
 		endpoint = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 	case "openai":
@@ -168,7 +170,7 @@ func (s *secureInputs) create(w http.ResponseWriter, r *http.Request) {
 		endpoint = binding.endpoint
 	case "mcp":
 	default:
-		httputil.WriteError(w, 400, "unsupported provider; use model-key, mcp-header, agent-env, bailian, openai, github or mcp")
+		httputil.WriteError(w, 400, "unsupported provider; use model-key, mcp-header, agent-env, bailian, openai, github, gitcode or mcp")
 		return
 	}
 	modelConnection := spec.Provider == "bailian" || spec.Provider == "openai"
@@ -246,7 +248,7 @@ func (s *secureInputs) checkConnection(ctx context.Context, spec secureInputSpec
 	switch spec.Provider {
 	case "agent-env", "mcp-header", "model-key":
 		return secureMCPTarget{}, nil
-	case "github", "mcp":
+	case "github", "gitcode", "mcp":
 		record, err := h.readMCP(ctx, spec.Name)
 		if err != nil {
 			return secureMCPTarget{}, err
@@ -423,6 +425,21 @@ func (s *secureInputs) save(ctx context.Context, req *secureInput, secret string
 			Kind: "proxy", BackendURL: req.Endpoint, Transport: "streaminghttp", Timeout: 15000,
 			Auth:    mcpAuth{Type: "bearer", Secret: secret},
 			Headers: []mcpParameter{{Name: "X-MCP-Toolsets", Value: "repos,issues,pull_requests"}},
+		}})
+		if _, err := h.saveMCP(ctx, raw); err != nil {
+			return "failed"
+		}
+	} else if req.Provider == "gitcode" {
+		old, err := h.readMCP(ctx, req.Name)
+		if err != nil {
+			return "failed"
+		}
+		if old != nil {
+			return "conflict"
+		}
+		raw, _ := json.Marshal(managedMCP{Name: req.Name, Description: "GitCode read-only tools", Connection: mcpConnection{
+			Kind: "rest", BackendURL: req.Endpoint, Transport: "streaminghttp", Timeout: gitcodeTimeout,
+			Auth: mcpAuth{Type: "bearer", Secret: secret}, RawConfig: gitcodeReadOnlyRawConfig(req.Name),
 		}})
 		if _, err := h.saveMCP(ctx, raw); err != nil {
 			return "failed"

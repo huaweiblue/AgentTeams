@@ -13,6 +13,7 @@ illustrative names and contain no secret.
 ```sh
 agt gateway secure-input bailian my-bailian --model qwen3.6-plus --recipient '@admin:example.org'
 agt gateway secure-input github my-github --recipient '@admin:example.org'
+agt gateway secure-input gitcode my-gitcode-ro --recipient '@admin:example.org'
 agt gateway secure-input mcp registered-mcp --recipient '@admin:example.org'
 ```
 
@@ -28,7 +29,7 @@ Use the same authenticated Controller origin as the rest of the client over HTTP
 proxy. Never accept an endpoint or key supplied by a chat message.
 
 - Manager creates via `POST /api/v1/secure-inputs` with JSON fields `name`,
-  `recipient`, `provider` (bailian, openai, github or mcp) and `model` (model providers
+  `recipient`, `provider` (bailian, openai, github, gitcode or mcp) and `model` (model providers
   only). Returns 201 with `id`, request fields, provider endpoint, `expiresAt`
   (RFC 3339) and `status`. No public key on creation.
 - New connection names are checked before a card is issued. The `mcp` provider
@@ -96,3 +97,19 @@ UTF-8 bytes without control characters. Preserve the password exactly.
 
 A controller-generated ephemeral key pair is scoped to this request. No operator
 key setup is needed. The envelope does not replace authenticated transport.
+
+## GitCode provider
+
+The `gitcode` provider binds the credential to the public GitCode REST API v5
+(`https://api.gitcode.com/api/v5`). On save it registers a managed REST MCP
+connection (same target name) whose tool list is fixed to read-only operations:
+repository, branch, commit, file, tag, release, issue and pull request reads.
+Write, merge and branch-deletion operations are not registered, so they cannot
+be reached through this connection even if a Worker knows their names. The saved
+token is a bearer credential stored only in the gateway configuration; the
+Worker receives the gateway Consumer URL, never the GitCode token. Register the
+connection with the `gitcode` provider only when GitCode read-only access is
+required; project write flows use a separate reviewed write path. This endpoint
+is an adapter over GitCode REST v5 because no official remote GitCode MCP
+endpoint has been confirmed. If a trusted official MCP endpoint becomes
+available, register it with the `mcp` provider or add a proxy binding instead.
