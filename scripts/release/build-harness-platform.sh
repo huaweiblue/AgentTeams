@@ -23,6 +23,8 @@ case "$runtime" in
       --build-arg "AGENTTEAMS_CONTROLLER_IMAGE=$controller" -t "$image" opencode-harness
     ;;
   codex)
+    python3 scripts/release/codex_progress_compat.py \
+      codex-harness/src/agentteams_codex/tool_progress.py
     docker build --platform "$platform" --build-context at=. "${common[@]}" --build-arg "AGENTTEAMS_CONTROLLER_IMAGE=$controller" -t "${image}-source" codex-harness
     docker build --platform "$platform" "${common[@]}" --build-arg "CODEX_IMAGE=${image}-source" --build-arg "CONTROLLER_IMAGE=$controller" -f scripts/release/Dockerfile.codex -t "$image" .
     ;;

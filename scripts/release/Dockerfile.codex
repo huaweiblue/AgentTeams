@@ -1,6 +1,9 @@
 ARG CONTROLLER_IMAGE
 ARG CODEX_IMAGE
+ARG CODEX_PROGRESS_MSGTYPE=m.notice
 FROM ${CONTROLLER_IMAGE} AS controller
 FROM ${CODEX_IMAGE}
+ARG CODEX_PROGRESS_MSGTYPE
+ENV AGENTTEAMS_CODEX_PROGRESS_MSGTYPE=${CODEX_PROGRESS_MSGTYPE}
 COPY --from=controller /usr/local/bin/agt /usr/local/bin/agt
 COPY --from=controller /opt/agentteams/agent/ /opt/agentteams/agent/
