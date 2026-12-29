@@ -234,8 +234,26 @@ func verifyMCP(parent context.Context, record *managedMCP, tool string, args map
 		if cursor != "" {
 			return nil, fmt.Errorf("MCP tool listing exceeded pagination limit")
 		}
+		if record.ToolPolicy != nil {
+			unexpected := []string{}
+			for _, v := range tools {
+				name := textField(object(v)["name"])
+				if !mcpToolAllowed(record.ToolPolicy, name) {
+					unexpected = append(unexpected, name)
+				}
+			}
+			if len(unexpected) > 0 {
+				if len(unexpected) > 5 {
+					unexpected = append(unexpected[:5], "...")
+				}
+				return nil, fmt.Errorf("MCP exposes tools outside the allowlist: %s", strings.Join(unexpected, ", "))
+			}
+		}
 		out := map[string]any{"tools": tools}
 		if tool != "" {
+			if !mcpToolAllowed(record.ToolPolicy, tool) {
+				return nil, fmt.Errorf("MCP tool is not permitted by the configured toolPolicy")
+			}
 			found := false
 			for _, v := range tools {
 				if object(v)["name"] == tool {

@@ -419,3 +419,80 @@ func TestGatewayModelSaveKeepsRouteOnlyAliases(t *testing.T) {
 		t.Fatalf("route predicates: got %v, want %v", predicates, want)
 	}
 }
+
+func TestManagedMCPVerificationEnforcesToolAllowlist(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		method := textField(body["method"])
+		if method == "notifications/initialized" {
+			w.WriteHeader(202)
+			return
+		}
+		var result any = map[string]any{"tools": []any{
+			map[string]any{"name": "read", "inputSchema": map[string]any{"type": "object"}},
+			map[string]any{"name": "write", "inputSchema": map[string]any{"type": "object"}},
+			map[string]any{"name": "merge_pull_request", "inputSchema": map[string]any{"type": "object"}},
+		}}
+		if method == "initialize" {
+			result = map[string]any{"protocolVersion": "2025-03-26", "serverInfo": map[string]any{"name": "test", "version": "1"}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": body["id"], "result": result})
+	}))
+	defer upstream.Close()
+	record := &managedMCP{URL: upstream.URL, Connection: mcpConnection{Timeout: 1000}, Transport: "streaminghttp",
+		ToolPolicy: &mcpToolPolicy{Mode: "allowlist", Tools: []string{"read"}}}
+	record.Probe.Key = "probe-secret"
+	result := verifyMCP(context.Background(), record, "", nil)
+	if result["success"] != false || !strings.Contains(textField(result["message"]), "outside the allowlist") {
+		t.Fatalf("allowlist violation must fail verification: %v", result)
+	}
+	record.ToolPolicy.Tools = []string{"read", "write", "merge_pull_request"}
+	result = verifyMCP(context.Background(), record, "", nil)
+	if result["success"] != true {
+		t.Fatalf("complete allowlist must verify: %v", result)
+	}
+	call := verifyMCP(context.Background(), record, "delete_repository", map[string]any{})
+	if call["success"] != false || !strings.Contains(textField(call["message"]), "not permitted") {
+		t.Fatalf("tool outside a complete allowlist must still be rejected: %v", call)
+	}
+}
+
+func TestManagedMCPToolPolicyValidationAndSavePreservesPolicy(t *testing.T) {
+	base := managedMCP{Name: "docs", Connection: mcpConnection{Kind: "proxy", BackendURL: "https://example.test/mcp", Transport: "streaminghttp", Auth: mcpAuth{Type: "none"}, Timeout: 1000}}
+	for _, tc := range []struct {
+		name   string
+		policy *mcpToolPolicy
+		ok     bool
+	}{
+		{"nil", nil, true},
+		{"allowlist", &mcpToolPolicy{Mode: "allowlist", Tools: []string{"read", "list_items"}}, true},
+		{"bad mode", &mcpToolPolicy{Mode: "deny", Tools: []string{"read"}}, false},
+		{"empty tools", &mcpToolPolicy{Mode: "allowlist", Tools: []string{}}, false},
+		{"bad name", &mcpToolPolicy{Mode: "allowlist", Tools: []string{"read tool"}}, false},
+		{"duplicate", &mcpToolPolicy{Mode: "allowlist", Tools: []string{"read", "read"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := base
+			record.ToolPolicy = tc.policy
+			if err := validateMCP(&record); (err == nil) != tc.ok {
+				t.Fatalf("validateMCP err=%v want ok=%v", err, tc.ok)
+			}
+		})
+	}
+	store := ossfake.NewMemory()
+	h := &gatewayAssets{gateway: &assetGateway{}, resources: NewResourceHandler(nil, "default", nil, "", nil).WithOSS(store), gatewayURL: "http://gateway.test"}
+	w := assetRequest(t, h, "mcps", `{"action":"save","input":{"name":"docs","connection":{"kind":"proxy","backendUrl":"http://backend.test/mcp","transport":"streaminghttp","auth":{"type":"bearer","secret":"upstream-secret"},"headers":[],"query":[],"tools":[],"timeout":15000},"toolPolicy":{"mode":"allowlist","tools":["read"]}}}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"toolPolicy"`) {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	w = assetRequest(t, h, "mcps", `{"action":"save","input":{"name":"docs","connection":{"kind":"proxy","backendUrl":"http://backend.test/mcp","transport":"streaminghttp","auth":{"type":"bearer","secret":"rotated-secret"},"headers":[],"query":[],"tools":[],"timeout":15000}}}`)
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	data, _ := store.GetObject(context.Background(), "mcp-servers/docs.json")
+	var saved managedMCP
+	if err := json.Unmarshal(data, &saved); err != nil || saved.ToolPolicy == nil || !reflect.DeepEqual(saved.ToolPolicy.Tools, []string{"read"}) {
+		t.Fatalf("saved record must retain toolPolicy: %s", data)
+	}
+}

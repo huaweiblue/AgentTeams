@@ -440,7 +440,7 @@ func (s *secureInputs) save(ctx context.Context, req *secureInput, secret string
 		raw, _ := json.Marshal(managedMCP{Name: req.Name, Description: "GitCode read-only tools", Connection: mcpConnection{
 			Kind: "rest", BackendURL: req.Endpoint, Transport: "streaminghttp", Timeout: gitcodeTimeout,
 			Auth: mcpAuth{Type: "bearer", Secret: secret}, RawConfig: gitcodeReadOnlyRawConfig(req.Name),
-		}})
+		}, ToolPolicy: &mcpToolPolicy{Mode: "allowlist", Tools: gitcodeReadOnlyToolNames()}})
 		if _, err := h.saveMCP(ctx, raw); err != nil {
 			return "failed"
 		}
