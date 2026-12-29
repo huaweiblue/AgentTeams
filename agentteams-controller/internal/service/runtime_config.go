@@ -30,6 +30,22 @@ const (
 	runtimeGatewayProviderID = "agentteams-gateway"
 )
 
+// WorkerHarnessRuntime maps a subscription Worker runtime to the harness
+// runtime that actually executes inside the worker process.
+func WorkerHarnessRuntime(runtime string) string {
+	switch runtime {
+	case "qwenpaw-chatgpt":
+		return backend.RuntimeQwenPaw
+	case "deepseek-harness-chatgpt":
+		return backend.RuntimeDeepSeekHarness
+	case "codex-chatgpt":
+		return backend.RuntimeCodex
+	case "qoder-subscription":
+		return backend.RuntimeQoder
+	}
+	return runtime
+}
+
 func memberRuntimeConfigObjectKey(runtimeName string) string {
 	return fmt.Sprintf("agents/%s/runtime/runtime.yaml", runtimeName)
 }

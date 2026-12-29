@@ -69,6 +69,12 @@ func ValidRuntime(r string) bool {
 	return r == "" || r == RuntimeOpenClaw || r == RuntimeCopaw || r == RuntimeHermes || r == RuntimeOpenHuman || r == RuntimeQwenPaw || r == RuntimeDeepSeekHarness || r == RuntimeCodex || r == RuntimeOpenCode || r == RuntimeQoder || r == RuntimeClaudeCode
 }
 
+// ValidProcessRuntime accepts the native identity reported by a subscription
+// process. Never use it for Worker specs or runtime switch targets.
+func ValidProcessRuntime(runtime string) bool {
+	return runtime == RuntimeQoder || ValidRuntime(runtime)
+}
+
 // SupportsAutonomousChecks reports whether the runtime implements model-driven patrols.
 func SupportsAutonomousChecks(runtime string) bool {
 	switch runtime {
