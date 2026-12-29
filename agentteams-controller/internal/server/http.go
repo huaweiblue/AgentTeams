@@ -737,6 +737,17 @@ func NewHTTPServer(addr string, deps ServerDeps) *HTTPServer {
 	mux.Handle("POST /api/v1/git-write/requests/{id}/reject", mw.Authenticate(gitWrite))
 	mux.Handle("POST /api/v1/git-write/requests/{id}/execute", mw.Authenticate(gitWrite))
 	mux.Handle("POST /mcp/git-write", mw.Authenticate(gitWrite))
+	// Release orchestration: Jenkins build callback is HMAC-authenticated over
+	// the raw body; triggering, reading, approval and rollback stay behind
+	// controller authentication with role checks inside the handler. The
+	// production deploy hook only runs after an eligible human approves.
+	release := newReleaseHandler(deps, auditClient)
+	mux.Handle("POST /api/v1/releases/trigger", mw.Authenticate(release))
+	mux.Handle("POST /api/v1/releases/callback", release)
+	mux.Handle("GET /api/v1/releases/{id}", mw.Authenticate(release))
+	mux.Handle("POST /api/v1/releases/{id}/approve", mw.Authenticate(release))
+	mux.Handle("POST /api/v1/releases/{id}/reject", mw.Authenticate(release))
+	mux.Handle("POST /api/v1/releases/{id}/rollback", mw.Authenticate(release))
 	mux.Handle("GET /api/v1/gateway/assets/{asset}", mw.RequireAuthz(authpkg.ActionGet, "gateway", nil)(assets))
 	mux.Handle("POST /api/v1/gateway/assets/{asset}", mw.RequireAuthz(authpkg.ActionUpdate, "gateway", nil)(assets))
 	mux.Handle("GET /api/v1/gateway/consumers", mw.RequireAuthz(authpkg.ActionList, "gateway", nil)(http.HandlerFunc(gh.ListConsumers)))
