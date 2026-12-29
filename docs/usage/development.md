@@ -539,6 +539,22 @@ mc alias set test http://localhost:9000 <user> <password>
 mc ls test/agentteams-storage/ --recursive
 ```
 
+### Debug Worker S3 Access (`s3-debug`)
+
+Workers may inspect and test task files in storage with the guarded `mc` wrapper shipped as an on-demand skill: `manager/agent/worker-skills/s3-debug`. It uses the already-configured `mc` alias and `${AGENTTEAMS_STORAGE_PREFIX}`; no credentials are printed or passed on the command line.
+
+```bash
+# Run with the Worker's environment (AGENTTEAMS_WORKER_NAME / AGENTTEAMS_STORAGE_PREFIX set):
+s3-debug.sh --team <team> --task <task-id> ls "shared/tasks/<task-id>/"
+s3-debug.sh --team <team> --task <task-id> stat "agents/<worker>/workspace/out/report.md"
+s3-debug.sh --team <team> --task <task-id> get "shared/tasks/<task-id>/input.csv" /tmp/input.csv
+s3-debug.sh --team <team> --task <task-id> put /tmp/result.json "shared/tasks/<task-id>/result.json"
+```
+
+Reads are limited to `agents/<worker>/`, `shared/`, `teams/<team>/` and `agentteams-config/packages/`; writes are limited to `agents/<worker>/`, `teams/<team>/` and `shared/tasks/<task>/`. Protected namespaces (`humans/`, `control/`, `mcp-servers/`, `audit/`, controller-managed `agentteams-config/{workers,teams,humans}/`) are rejected, as are `..` segments, backslashes and absolute keys. `put` refuses when a `.processing` lock marker exists (at `<key>.processing` or `<dir>/.processing`) and verifies the stored byte count with `mc stat --json`; `get` verifies the downloaded size. Transient failures (5xx, timeouts, connection resets, `SlowDown`) retry up to 3 attempts in total, while permission and not-found errors fail immediately. Exit code `2` means the path guard or arguments rejected the request; `1` means the storage operation failed.
+
+Package the directory as a ZIP and publish it with `agt skill publish -f s3-debug.zip` to the deployment catalog, then assign `s3-debug` to a Worker through the normal skill assignment flow (`manager/agent/skills/worker-management/references/skills-management.md`). Its regression tests run with `bash shared/tests/test-s3-debug.sh` (fake `mc` on `PATH`, no storage required).
+
 ### Common Issues
 
 | Symptom | Cause | Fix |
