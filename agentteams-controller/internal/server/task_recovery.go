@@ -21,6 +21,7 @@ import (
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/oss"
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/service"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/utils/lru"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -85,13 +86,14 @@ type taskCheckpoint struct {
 }
 
 type TaskRecoveryHandler struct {
-	project  *ProjectHandler
-	deps     ServerDeps
-	instance func(context.Context, *authpkg.CallerIdentity) (string, string, error)
+	project   *ProjectHandler
+	deps      ServerDeps
+	instance  func(context.Context, *authpkg.CallerIdentity) (string, string, error)
+	taskRooms *lru.Cache
 }
 
 func NewTaskRecoveryHandler(project *ProjectHandler, deps ServerDeps) *TaskRecoveryHandler {
-	h := &TaskRecoveryHandler{project: project, deps: deps}
+	h := &TaskRecoveryHandler{project: project, deps: deps, taskRooms: lru.New(4096)}
 	return h
 }
 
@@ -411,7 +413,6 @@ func (h *TaskRecoveryHandler) discoverTasks(ctx context.Context, caller *authpkg
 				return nil, errors.New("task discovery unavailable")
 			}
 		}
-		}
 		for _, child := range children {
 			key, ok := metaKeyFromListResult(prefix, child)
 			if !ok {
@@ -465,7 +466,8 @@ func (h *TaskRecoveryHandler) validateCheckpoint(ctx context.Context, key string
 	if h.project != nil {
 		store = h.project.oss
 	}
-	return validateWorkCheckpoint(ctx, store, key, path.Dir(key)+"/", old, cp)
+	root := path.Dir(key) + "/"
+	return validateWorkCheckpoint(ctx, store, key, root, root+"checkpoints/tools-", old, cp)
 }
 
 // UpdateExecution changes only the execution record in the versioned task.

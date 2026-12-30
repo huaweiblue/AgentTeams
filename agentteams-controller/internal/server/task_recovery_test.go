@@ -1,4 +1,4 @@
-package server
+﻿package server
 
 import (
 	"context"
@@ -648,7 +648,7 @@ func TestTaskRecoveryContinuesIndependentWorkAfterLostReceipt(t *testing.T) {
 
 func TestCheckpointRevalidatesReusedEvidenceAndResults(t *testing.T) {
 	store := ossfake.NewMemory()
-	h := NewTaskRecoveryHandler(newTaskTestHandler(t, store, teamWithRoster("alpha-team")), ServerDeps{})
+	h := NewTaskRecoveryHandler(newProjectTestHandler(t, store, teamWithRoster("alpha-team")), ServerDeps{})
 	digest := strings.Repeat("a", 64)
 	a := taskArtifact{Key: "teams/alpha-team/shared/tasks/t1/checkpoints/tools-" + digest + ".txt", SHA256: digest, Size: 3}
 	old := &taskCheckpoint{Version: 1, Artifacts: []taskArtifact{a}}
