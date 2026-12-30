@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agentscope-ai/AgentTeams/agentteams-controller/internal/oss"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 func boundReplyDevice(attempt *matrixReplyAttempt) bool {
@@ -19,6 +20,7 @@ func boundReplyDevice(attempt *matrixReplyAttempt) bool {
 // Tasks and ordinary Matrix messages use the same checkpoint invariants.
 // The caller supplies the authoritative object's permitted artifact namespace.
 func validateWorkCheckpoint(ctx context.Context, store oss.StorageClient, key, artifactPrefix string, old, cp *taskCheckpoint) error {
+	started := time.Now()
 	version := uint64(1)
 	if old != nil {
 		version = old.Version + 1
@@ -81,12 +83,22 @@ func validateWorkCheckpoint(ctx context.Context, store oss.StorageClient, key, a
 	if cp.Result != nil {
 		artifacts = append(artifacts, *cp.Result)
 	}
+	verified := map[taskArtifact]bool{}
+	if old != nil {
+		for _, artifact := range old.Artifacts {
+			verified[artifact] = true
+		}
+	}
+	verifiedCount := 0
 	for _, artifact := range artifacts {
 		if artifact.Size < 0 || len(artifact.SHA256) != 64 || path.Clean(artifact.Key) != artifact.Key || !strings.HasPrefix(artifact.Key, artifactPrefix) || artifact.Key == key {
 			return fmt.Errorf("artifact must reference this work's persisted files")
 		}
 		if store == nil {
 			return fmt.Errorf("artifact storage unavailable: %s", artifact.Key)
+		}
+		if old != nil && verified[artifact] && (cp.Result == nil || artifact != *cp.Result) {
+			continue
 		}
 		data, err := store.GetObject(ctx, artifact.Key)
 		if err != nil {
@@ -96,7 +108,14 @@ func validateWorkCheckpoint(ctx context.Context, store oss.StorageClient, key, a
 		if int64(len(data)) != artifact.Size || hex.EncodeToString(sum[:]) != artifact.SHA256 {
 			return fmt.Errorf("artifact digest mismatch: %s", artifact.Key)
 		}
+		verified[artifact] = true
+		verifiedCount++
 	}
+	log.FromContext(ctx).V(1).Info("work checkpoint artifacts validated",
+		"checkpoint_key", key,
+		"artifacts_total", len(artifacts),
+		"artifacts_verified", verifiedCount,
+		"duration_ms", time.Since(started).Milliseconds())
 	if cp.Delivery != "" && cp.Delivery != "pending" && cp.Delivery != "delivered" {
 		return fmt.Errorf("invalid delivery state")
 	}
