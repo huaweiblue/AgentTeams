@@ -167,6 +167,33 @@ func TestMatrixMessageReclaimsOnlyItsOwnDeliveredResult(t *testing.T) {
 	}
 }
 
+func TestMatrixToolCheckpointsReadOnlyNewArtifacts(t *testing.T) {
+	f := newMatrixExecutionFixture(t, nil)
+	f.expect("claim", nil, 200)
+	var artifacts []taskArtifact
+	beginReads := int64(-1)
+	for i := range 20 {
+		version := uint64(i*2 + 1)
+		before := f.storage.GetObjectCalls.Load()
+		begin := &taskCheckpoint{Version: version, Artifacts: append([]taskArtifact{}, artifacts...), Operation: &taskOperation{ID: "tools:" + strconv.Itoa(i), State: "started"}}
+		f.expect("checkpoint", begin, 200)
+		gotBegin := f.storage.GetObjectCalls.Load() - before
+		if beginReads < 0 {
+			beginReads = gotBegin
+		} else if gotBegin != beginReads {
+			t.Fatalf("begin checkpoint %d read %d objects, want constant %d", i, gotBegin, beginReads)
+		}
+
+		artifacts = append(artifacts, f.artifact("tool-"+strconv.Itoa(i)+".txt", "tool result "+strconv.Itoa(i)))
+		before = f.storage.GetObjectCalls.Load()
+		finish := &taskCheckpoint{Version: version + 1, Artifacts: append([]taskArtifact{}, artifacts...), Operation: &taskOperation{ID: "tools:" + strconv.Itoa(i), State: "verified", Evidence: "persisted tool output"}}
+		f.expect("checkpoint", finish, 200)
+		if gotFinish := f.storage.GetObjectCalls.Load() - before; gotFinish != gotBegin+1 {
+			t.Fatalf("finish checkpoint %d read %d objects, want %d (begin plus one new artifact)", i, gotFinish, gotBegin+1)
+		}
+	}
+}
+
 func TestMatrixMessageStopsAfterThreeRetriesAndDeliversFailureOnce(t *testing.T) {
 	f := newMatrixExecutionFixture(t, nil)
 	for i := 0; i < 4; i++ {
